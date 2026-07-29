@@ -1,0 +1,13 @@
+defectcenter.getnet.store {
+    root * /static
+    handle /1c86e6bca36e86414967168714ba6214.txt {
+        file_server
+    }
+
+    handle {
+        reverse_proxy monitor:8000
+    }
+}
+topic.getnet.store {
+    reverse_proxy topic-agent:8765
+}
