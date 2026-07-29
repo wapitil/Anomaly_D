@@ -1,0 +1,30 @@
+__pycache__/
+*.py[cod]
+
+# Local runtime config and device identity
+rdk_server/local_config.json
+local_device/local_config.json
+rdk_server/data/
+local_device/data/
+
+# Runtime captures and generated data
+data/
+camera/images/
+camera/result/
+tools/output/
+tools/model/
+
+
+# Model binaries and local artifacts
+models/
+*.bin
+vision/hb_feature_extractor
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+
+*.png
+*.jpg
+*.log
+*.tar.gz

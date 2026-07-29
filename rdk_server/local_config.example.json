@@ -1,0 +1,8 @@
+{
+    "server_url": "http://YOUR_SERVER_IP:8000",
+    "identity": "data/identity.json",
+    "database": "data/local.db",
+    "poll_seconds": 1,
+    "host": "0.0.0.0",
+    "port": 8001
+}
