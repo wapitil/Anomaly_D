@@ -21,6 +21,7 @@
     .control { padding:10px 0; border-bottom:1px solid var(--line); }
     input[type=range] { width:100%; } input[type=number],select,button { width:100%; height:36px; border:1px solid var(--line); border-radius:5px; background:#fff; padding:0 9px; color:var(--text); }
     button { cursor:pointer; font-weight:700; } button.primary { color:#fff; background:var(--accent); border-color:var(--accent); }
+    button:disabled { cursor:not-allowed; opacity:.5; }
     .actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
     .value,.meta { color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
     .error { min-height:20px; margin-top:8px; color:var(--danger); font-size:12px; }
@@ -50,28 +51,41 @@
     <div class="actions"><button id="manual" type="button">手动曝光</button><button id="defaults" type="button">恢复默认</button></div>
 
     <details><summary>高级参数</summary><div id="advancedControls"></div></details>
+    <button id="applyControls" class="primary" type="button" style="margin-top:16px" disabled>确认修改</button>
   </aside>
 </main>
 <script>
   const $ = s => document.querySelector(s);
   let state = null;
+  const pendingControls = new Map();
   const primary = new Set(["auto_exposure","exposure_time_absolute","gain"]);
   const names = {auto_exposure:"曝光模式",exposure_time_absolute:"曝光时间",gain:"增益",brightness:"亮度",contrast:"对比度",saturation:"饱和度",hue:"色调",gamma:"Gamma",power_line_frequency:"防闪烁",white_balance_automatic:"自动白平衡",white_balance_temperature:"白平衡色温",sharpness:"锐度",backlight_compensation:"背光补偿",focus_automatic_continuous:"自动对焦",focus_absolute:"焦距",zoom_absolute:"缩放"};
 
   function controlNode(c) {
+    const currentValue=pendingControls.has(c.name)?pendingControls.get(c.name):Number(c.value);
     const box=document.createElement("div"); box.className="control "+(c.flags.includes("inactive")?"inactive":"");
-    const head=document.createElement("div"); head.className="label-row"; head.innerHTML=`<strong>${names[c.name]||c.name}</strong><span class="value">${c.value}${c.value_label?" · "+c.value_label:""}</span>`; box.append(head);
+    const head=document.createElement("div"); head.className="label-row"; const valueText=document.createElement("span"); valueText.className="value";
+    head.innerHTML=`<strong>${names[c.name]||c.name}</strong>`; head.append(valueText); box.append(head);
+    const updateValue=value=>{ pendingControls.set(c.name,Number(value)); valueText.textContent=String(value); updateApplyButton(); };
     if(c.type==="bool") {
-      const input=document.createElement("input"); input.type="checkbox"; input.checked=Number(c.value)===1; input.onchange=()=>setControl(c.name,input.checked?1:0); box.append(input);
+      const input=document.createElement("input"); input.type="checkbox"; input.checked=currentValue===1; input.onchange=()=>updateValue(input.checked?1:0); box.append(input);
     } else if(c.type==="menu" && c.menu.length) {
-      const select=document.createElement("select"); c.menu.forEach(m=>select.add(new Option(m.label,m.value,false,m.value===Number(c.value)))); select.onchange=()=>setControl(c.name,Number(select.value)); box.append(select);
+      const select=document.createElement("select"); c.menu.forEach(m=>select.add(new Option(m.label,m.value,false,m.value===currentValue))); select.onchange=()=>updateValue(select.value); box.append(select);
     } else {
       const row=document.createElement("div"); row.className="row";
-      const range=document.createElement("input"); Object.assign(range,{type:"range",min:c.min,max:c.max,step:c.step||1,value:c.value});
-      const number=document.createElement("input"); Object.assign(number,{type:"number",min:c.min,max:c.max,step:c.step||1,value:c.value});
-      range.oninput=()=>number.value=range.value; range.onchange=()=>setControl(c.name,Number(range.value)); number.onchange=()=>setControl(c.name,Number(number.value)); row.append(range,number); box.append(row);
+      const range=document.createElement("input"); Object.assign(range,{type:"range",min:c.min,max:c.max,step:c.step||1,value:currentValue});
+      const number=document.createElement("input"); Object.assign(number,{type:"number",min:c.min,max:c.max,step:c.step||1,value:currentValue});
+      range.oninput=()=>{ number.value=range.value; updateValue(range.value); };
+      number.oninput=()=>{ range.value=number.value; updateValue(number.value); };
+      row.append(range,number); box.append(row);
     }
+    const selectedMenu=c.menu.find(item=>item.value===currentValue);
+    valueText.textContent=`${currentValue}${selectedMenu?" · "+selectedMenu.label:(currentValue===Number(c.value)&&c.value_label?" · "+c.value_label:"")}`;
     return box;
+  }
+
+  function updateApplyButton() {
+    $("#applyControls").disabled=pendingControls.size===0;
   }
 
   function modeKey(m) {
@@ -111,6 +125,7 @@
     syncModeSelect(data.modes, c, initial);
     $("#primaryControls").innerHTML=""; $("#advancedControls").innerHTML="";
     data.controls.forEach(ctrl=>(primary.has(ctrl.name)?$("#primaryControls"):$("#advancedControls")).append(controlNode(ctrl)));
+    updateApplyButton();
   }
 
   async function api(path, body) {
@@ -119,9 +134,31 @@
   async function load(initial=false) { try { const r=await fetch("/api/status"); render(await r.json(),initial); } catch(e) { $("#error").textContent=e.message; } }
   async function setControl(name,value) { try { await api("/api/control",{name,value}); } catch(e) { $("#error").textContent=e.message; await load(); } }
 
+  function draftControl(name,value) {
+    pendingControls.set(name,Number(value));
+    if(state) render(state);
+  }
+
+  async function applyControls() {
+    if(!pendingControls.size) return;
+    const controls=Object.fromEntries(pendingControls);
+    try {
+      $("#applyControls").disabled=true;
+      const r=await fetch("/api/controls",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({controls})});
+      const data=await r.json();
+      if(!r.ok) throw new Error(data.error||"操作失败");
+      pendingControls.clear();
+      render(data);
+    } catch(e) {
+      $("#error").textContent=e.message;
+      updateApplyButton();
+    }
+  }
+
   $("#applyMode").onclick=async()=>{ try { const m=JSON.parse($("#mode").value); await api("/api/mode",m); $("#preview").src="/video_feed?t="+Date.now(); } catch(e) { $("#error").textContent=e.message; } };
-  $("#manual").onclick=()=>setControl("auto_exposure",1);
-  $("#defaults").onclick=async()=>{ if(!state)return; const defaults=Object.fromEntries(state.controls.map(c=>[c.name,c.default])); try { await setControl("auto_exposure",1); for(const n of ["exposure_time_absolute","gain"]) if(defaults[n]!=null) await setControl(n,defaults[n]); } catch(e) { $("#error").textContent=e.message; } };
+  $("#manual").onclick=()=>draftControl("auto_exposure",1);
+  $("#defaults").onclick=()=>{ if(!state)return; const defaults=Object.fromEntries(state.controls.map(c=>[c.name,c.default])); draftControl("auto_exposure",1); for(const n of ["exposure_time_absolute","gain"]) if(defaults[n]!=null) pendingControls.set(n,defaults[n]); render(state); };
+  $("#applyControls").onclick=applyControls;
 
   load(true); setInterval(()=>load(false),3000);
 </script>

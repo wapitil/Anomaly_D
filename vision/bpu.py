@@ -57,6 +57,12 @@ class BpuFeatureExtractor:
 
         self.temporary = tempfile.TemporaryDirectory(prefix="patchcore_bpu_")
         self.temporary_dir = Path(self.temporary.name)
+
+        # subprocess 打开一个命令行窗口，启动C++ 进程
+        #  "vision/hb_feature_extractor"
+        # 执行特征提取器的命令，并传入模型所在的路径
+        # 在这个子进程中可以写数据，读数据，读错误信息
+        # 这里是把特征提取器加载到BPU硬件中，不需要重复加载
         self.process = subprocess.Popen(
             [str(self.extractor_path), str(self.model_path)],
             stdin=subprocess.PIPE,
@@ -64,12 +70,8 @@ class BpuFeatureExtractor:
             stderr=subprocess.PIPE,
             text=True,
             bufsize=1,
-        )
-        try:
-            self._wait_for("PATCHCORE_READY", "启动")
-        except Exception:
-            self.close(force=True)
-            raise
+        )  # 无限等待 等待 stdin 指令
+        self._wait_for("PATCHCORE_READY", "启动")  # 确保子进程加载成功
         logger.info("BPU 模型已常驻: %s", self.model_path)
 
     def _wait_for(self, expected, action):
@@ -83,6 +85,7 @@ class BpuFeatureExtractor:
 
     def extract(self, image_bgr):
         with self.lock:
+            # 一次只允许处理一张图片
             if self.process is None:
                 raise RuntimeError("BPU 提取器尚未启动")
             if self.process.poll() is not None:
@@ -91,16 +94,28 @@ class BpuFeatureExtractor:
 
             name = f"{self.request_index:08d}"
             self.request_index += 1
+
+            # 临时文件定义
             input_path = self.temporary_dir / f"{name}.input.bin"
             output_prefix = self.temporary_dir / name
             layer2_path = self.temporary_dir / f"{name}.layer2.bin"
-            layer3_path = self.temporary_dir / f"{name}.layer3.bin"
+            layer3_path = self.temporary_dir / f"{name}.layer3.bin"  # type: ignore
 
+            # 把图片转换成float32 模型输入
             image_to_model_tensor(image_bgr).tofile(input_path)
             try:
+                # 写入临时的 input.bin
                 self.process.stdin.write(f"{input_path}\t{output_prefix}\n")
+
+                # flush() 确保这行命令立即发送给 C++，不会留在Python 的输出缓冲区。
+                # C++收到后，在cpp 中执行，读取input.bin 然后复制到bpu 调用hbDNNInfer()
+                # 等待 BPU 完成,取出layer2 和 layer3 的输出tensor
+                # 写入 layer2.bin 和 layer3.bin
                 self.process.stdin.flush()
-                self._wait_for("PATCHCORE_OK", "推理")
+
+                self._wait_for("PATCHCORE_OK", "推理")  #   等待 C++ 完成
+
+                # 使用python 读取这些 float32的数据 C++ 转 Python
                 layer2 = np.fromfile(layer2_path, dtype=np.float32).reshape(
                     1, 128, 23, 40
                 )
@@ -109,24 +124,16 @@ class BpuFeatureExtractor:
                 )
                 return layer2, layer3
             finally:
+                # 删除掉这些临时文件
                 for path in (input_path, layer2_path, layer3_path):
                     path.unlink(missing_ok=True)
 
-    def close(self, force=False):
+    def close(self):
         process = self.process
         self.process = None
         if process is not None and process.poll() is None:
-            if not force:
-                try:
-                    process.stdin.write("QUIT\n")
-                    process.stdin.flush()
-                    process.wait(timeout=3)
-                except (BrokenPipeError, subprocess.TimeoutExpired):
-                    process.terminate()
-            else:
-                process.terminate()
-            if process.poll() is None:
-                process.kill()
+            process.stdin.write("QUIT\n")
+            process.stdin.flush()
             process.wait()
 
         if self.temporary is not None:

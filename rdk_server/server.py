@@ -28,6 +28,8 @@ app = FastAPI(title="RDK Server")
 logger = logging.getLogger(__name__)
 server_thread = None
 command_event_queue = None
+identity_refresh_lock = threading.Lock()
+state_sync_lock = threading.Lock()
 
 
 @app.on_event("startup")
@@ -35,6 +37,7 @@ def start_app():
     load_config()
     prepare_identity()
     prepare_database()
+    start_state_sync_worker()
     start_command_worker()
 
 
@@ -54,6 +57,7 @@ def clear_local_alarm():
     """本地手动清除缺陷锁，用于没有总服务器命令时联调。"""
     with open_database() as conn:
         set_running(conn)
+    notify_main_process("复机")
 
     server_result = safe_report_to_server(
         {
@@ -75,6 +79,11 @@ def show_local_status():
         return get_local_state(conn)
 
 
+def local_device_is_stopped():
+    with open_database() as conn:
+        return get_local_state(conn)["status"] == "stopped"
+
+
 @app.post("/api/local/poll-command")
 def poll_server_command():
     command = poll_command_once()
@@ -91,12 +100,45 @@ def start_command_worker():
     worker.start()
 
 
+def start_state_sync_worker():
+    worker = threading.Thread(target=state_sync_worker, daemon=True)
+    worker.start()
+
+
+def state_sync_worker():
+    if not state_sync_lock.acquire(blocking=False):
+        return
+
+    try:
+        while True:
+            try:
+                sync_local_state_to_server()
+                return
+            except (
+                error.URLError,
+                error.HTTPError,
+                TimeoutError,
+                ConnectionError,
+                RuntimeError,
+            ) as exc:
+                logger.warning("本地状态同步失败，稍后重试: %s", exc)
+            time.sleep(config.get("poll_seconds", 1))
+    finally:
+        state_sync_lock.release()
+
+
 def command_worker():
     while True:
         try:
             poll_command_once()
-        except (error.URLError, TimeoutError, ConnectionError):
-            pass
+        except (
+            error.URLError,
+            error.HTTPError,
+            TimeoutError,
+            ConnectionError,
+            RuntimeError,
+        ) as exc:
+            logger.warning("总服务器命令轮询失败，稍后重试: %s", exc)
         time.sleep(config.get("poll_seconds", 1))
 
 
@@ -138,6 +180,14 @@ def prepare_identity():
 
 def prepare_identity_file(path):
     hardware_serial = read_hardware_serial()
+    if path.is_file():
+        identity = json.loads(path.read_text(encoding="utf-8"))
+        if identity.get("hardware_serial") == hardware_serial:
+            config["device_code"] = identity["device_code"]
+            config["device_token"] = identity["device_token"]
+            logger.info("已读取本地设备身份: %s", hardware_serial)
+            return
+
     result = register_to_server(hardware_serial)
     identity = {
         "hardware_serial": hardware_serial,
@@ -148,6 +198,26 @@ def prepare_identity_file(path):
     config["device_code"] = identity["device_code"]
     config["device_token"] = identity["device_token"]
     logger.info("设备身份已确认: %s", hardware_serial)
+
+
+def refresh_device_identity(rejected_token):
+    with identity_refresh_lock:
+        if config.get("device_token") != rejected_token:
+            return
+
+        hardware_serial = read_hardware_serial()
+        result = register_to_server(hardware_serial)
+        identity = {
+            "hardware_serial": hardware_serial,
+            "device_code": result["device_code"],
+            "device_token": result["device_token"],
+        }
+        save_identity(identity_path(), identity)
+        config["device_code"] = identity["device_code"]
+        config["device_token"] = identity["device_token"]
+        logger.warning("设备身份已自动重新登记: %s", hardware_serial)
+
+    start_state_sync_worker()
 
 
 def read_hardware_serial():
@@ -307,6 +377,27 @@ def handle_defect_detection(event):
     }
 
 
+def sync_local_state_to_server():
+    with open_database() as conn:
+        state = get_local_state(conn)
+        sample = get_latest_defect_sample(conn) if state["defect_locked"] else None
+
+    payload = {
+        "device_code": config["device_code"],
+        "status": state["status"],
+        "state_sync": True,
+    }
+    if state["defect_locked"]:
+        payload["defect_name"] = state["current_defect"] or "布面异常"
+        payload["defect_at"] = state["locked_at"] or state["updated_at"]
+        if sample:
+            payload = make_defect_report_payload(payload, sample)
+
+    result = report_to_server(payload)
+    logger.info("本地状态已同步到主服务器: status=%s", payload["status"])
+    return result
+
+
 def make_defect_report_payload(payload, event):
     image_payload = read_defect_image_payload(event.get("image_path") or "")
     if image_payload:
@@ -376,6 +467,21 @@ def mark_latest_defect_sample_reported(conn, defect_name):
         """,
         (config["device_code"], defect_name),
     )
+
+
+def get_latest_defect_sample(conn):
+    conn.row_factory = sqlite3.Row
+    row = conn.execute(
+        """
+        select defect_name, image_path
+        from defect_samples
+        where device_code = ?
+        order by id desc
+        limit 1
+        """,
+        (config["device_code"],),
+    ).fetchone()
+    return dict(row) if row else None
 
 
 def get_local_state(conn):
@@ -566,7 +672,7 @@ def safe_report_to_server(payload):
             status_code=502,
             detail=f"主服务器上报失败: HTTP {exc.code} {body}",
         ) from exc
-    except (error.URLError, TimeoutError, ConnectionError) as exc:
+    except (error.URLError, TimeoutError, ConnectionError, RuntimeError) as exc:
         raise HTTPException(
             status_code=502,
             detail=f"主服务器连接失败: {exc}",
@@ -578,18 +684,29 @@ def is_server_report_ok(result):
 
 
 def request_json(method, url, payload=None, use_device_token=False, timeout=20):
-    body = None
-    headers = {}
-    if payload is not None:
-        body = json.dumps(payload).encode()
-        headers["Content-Type"] = "application/json"
-    if use_device_token:
-        headers["X-Device-Code"] = config["device_code"]
-        headers["X-Device-Token"] = config["device_token"]
+    for attempt in range(2):
+        body = None
+        headers = {}
+        if payload is not None:
+            body = json.dumps(payload).encode()
+            headers["Content-Type"] = "application/json"
+        if use_device_token:
+            rejected_token = config["device_token"]
+            headers["X-Device-Code"] = config["device_code"]
+            headers["X-Device-Token"] = rejected_token
 
-    req = request.Request(url, data=body, headers=headers, method=method)
-    with request.urlopen(req, timeout=timeout) as response:
-        return json.loads(response.read().decode())
+        req = request.Request(url, data=body, headers=headers, method=method)
+        try:
+            with request.urlopen(req, timeout=timeout) as response:
+                return json.loads(response.read().decode())
+        except error.HTTPError as exc:
+            auth_failed = use_device_token and exc.code in (401, 403)
+            if not auth_failed or attempt == 1:
+                raise
+            logger.warning("设备身份已失效，正在自动重新登记")
+            refresh_device_identity(rejected_token)
+
+    raise RuntimeError("设备请求重试失败")
 
 
 def now_text():
@@ -622,10 +739,18 @@ def start_local_server_in_background(
     """
     global command_event_queue, server_thread
     if server_thread and server_thread.is_alive():
+        command_event_queue = event_queue
         return server_thread
 
-    command_event_queue = event_queue
     local_config = json.loads(Path(config_file).read_text(encoding="utf-8"))
+    port = local_config["port"]
+    if port_is_in_use(port):
+        raise RuntimeError(
+            f"本地端口 {port} 已被其它进程占用。生产环境只启动 main.py，"
+            "不要同时独立启动 rdk_server.server"
+        )
+
+    command_event_queue = event_queue
     server_thread = threading.Thread(
         target=run_server,
         kwargs={"config_file": config_file},
@@ -634,16 +759,24 @@ def start_local_server_in_background(
     )
     server_thread.start()
     logger.info("本地端服务后台启动中: %s", config_file)
-    wait_for_server_ready(local_config["port"], startup_timeout)
+    wait_for_server_ready(port, startup_timeout, server_thread)
     return server_thread
 
 
-def wait_for_server_ready(port, timeout):
+def port_is_in_use(port):
+    with socket.socket() as client:
+        client.settimeout(0.5)
+        return client.connect_ex(("127.0.0.1", port)) == 0
+
+
+def wait_for_server_ready(port, timeout, thread=None):
     deadline = time.time() + timeout
     url = f"http://127.0.0.1:{port}/api/local/status"
     last_error = None
 
     while time.time() < deadline:
+        if thread is not None and not thread.is_alive():
+            raise RuntimeError(f"本地端服务启动失败: {url}")
         try:
             with request.urlopen(url, timeout=0.5):
                 logger.info("本地端服务已上线: %s", url)

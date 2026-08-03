@@ -1,8 +1,10 @@
 # RDK Server
 
-RDK Server 在设备本地运行，负责保存设备身份、接收测试缺陷，并把状态和图片上报到主服务器。
+RDK Server 在设备本地运行，负责保存设备身份、接收测试缺陷，并把状态和框选后的
+检测结果图上报到主服务器。
 
-它可以独立运行，不依赖 `main.py` 或 PatchCore 检测器。
+生产环境由 `main.py` 在同一进程内启动 RDK Server，这样总服务器下发的停机、复机
+命令可以直接交给设备主流程。不要同时独立启动两个服务占用 `8001`。
 
 ## 设备身份
 
@@ -24,7 +26,8 @@ RDK 从下面的位置读取硬件序列号：
 
 同一台 RDK 的序列号不会变化，因此重复启动不会产生新设备。
 
-如果主服务器的 `app.db` 被删除，RDK 下次启动会用相同序列号重新登记，并自动保存新的 token。
+如果主服务器的 `app.db` 被删除，RDK 检测到原 token 失效后会使用相同序列号
+自动重新登记并保存新 token，不需要人工清理本地文件。
 
 ## 本地数据
 
@@ -51,26 +54,28 @@ python3 tools/run_tools.py
 ```text
 1  启动或停止相机预览
 2  开始拍照
-3  启动或停止 RDK Server
+3  启动或停止临时 RDK Server（仅调试）
 4  上报测试缺陷
 5  查看运行状态
 0  退出
 ```
 
-选择 `4` 时，如果 RDK Server 没有运行，菜单会自动先启动它。
+选择 `4` 时，如果 RDK Server 没有运行，菜单会自动启动临时服务；退出菜单时自动
+停止。运行生产主程序前应先退出测试菜单。
 
-## 单独运行
+## 单独调试
 
-只启动 RDK Server：
+不启动设备主流程、只联调上报时，可以临时启动 RDK Server：
 
 ```bash
 python3 -m rdk_server.server
 ```
 
-使用现有图片上报测试缺陷：
+模拟视觉程序使用 `docs/imgs/detection.jpg` 上报一次“布面异常”。本地 RDK Server
+没有运行时会自动启动：
 
 ```bash
-python3 -m rdk_server.report_defect scratch --image-path rdk_server/0130.jpg
+python3 -m rdk_server.report_defect
 ```
 
 配置文件是：

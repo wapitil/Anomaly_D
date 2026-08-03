@@ -10,7 +10,9 @@ from pathlib import Path
 from flask import Flask, Response, jsonify, render_template, request
 
 LOG = logging.getLogger("camera_viewer")
-CONTROL_RE = re.compile(r"^\s*(?P<name>[a-zA-Z0-9_]+)\s+0x[0-9a-fA-F]+\s+\((?P<type>[^)]+)\)\s+:\s*(?P<body>.*)$")
+CONTROL_RE = re.compile(
+    r"^\s*(?P<name>[a-zA-Z0-9_]+)\s+0x[0-9a-fA-F]+\s+\((?P<type>[^)]+)\)\s+:\s*(?P<body>.*)$"
+)
 FIELD_RE = re.compile(r"(\w+)=(-?\d+)")
 
 
@@ -21,7 +23,9 @@ class V4L2Controls:
     def _run(self, args, check=True):
         result = subprocess.run(args, text=True, capture_output=True, timeout=8)
         if check and result.returncode:
-            raise RuntimeError((result.stderr or result.stdout or "v4l2-ctl failed").strip())
+            raise RuntimeError(
+                (result.stderr or result.stdout or "v4l2-ctl failed").strip()
+            )
         return result.stdout
 
     def list_controls(self):
@@ -35,24 +39,40 @@ class V4L2Controls:
                 value_match = re.search(r"value=(-?\d+)(?:\s+\((.*?)\))?", body)
                 flags_match = re.search(r"flags=([a-zA-Z0-9_,]+)", body)
                 current = {
-                    "name": match.group("name"), "type": match.group("type"),
-                    "min": fields.get("min"), "max": fields.get("max"),
-                    "step": fields.get("step", 1), "default": fields.get("default"),
+                    "name": match.group("name"),
+                    "type": match.group("type"),
+                    "min": fields.get("min"),
+                    "max": fields.get("max"),
+                    "step": fields.get("step", 1),
+                    "default": fields.get("default"),
                     "value": int(value_match.group(1)) if value_match else None,
-                    "value_label": value_match.group(2) if value_match and value_match.group(2) else None,
-                    "flags": flags_match.group(1).split(",") if flags_match else [], "menu": [],
+                    "value_label": value_match.group(2)
+                    if value_match and value_match.group(2)
+                    else None,
+                    "flags": flags_match.group(1).split(",") if flags_match else [],
+                    "menu": [],
                 }
                 controls.append(current)
                 continue
             menu = re.match(r"^\s+(-?\d+):\s*(.+)$", line)
             if current and menu:
-                current["menu"].append({"value": int(menu.group(1)), "label": menu.group(2).strip()})
+                current["menu"].append(
+                    {"value": int(menu.group(1)), "label": menu.group(2).strip()}
+                )
         return controls
 
     def set_control(self, name, value):
-        if not re.match(r"^[a-zA-Z0-9_]+$", name):
-            raise ValueError("invalid control name")
-        self._run(["v4l2-ctl", "-d", self.device, "-c", f"{name}={int(value)}"])
+        return self.set_controls({name: value})
+
+    def set_controls(self, values):
+        controls = []
+        for name, value in values.items():
+            if not re.match(r"^[a-zA-Z0-9_]+$", name):
+                raise ValueError("invalid control name")
+            controls.append(f"{name}={int(value)}")
+        if not controls:
+            raise ValueError("no controls supplied")
+        self._run(["v4l2-ctl", "-d", self.device, "-c", ",".join(controls)])
         return self.list_controls()
 
 
@@ -73,10 +93,14 @@ class RawMjpegStream:
     def _run_v4l2(self, args, check=True):
         result = subprocess.run(
             ["v4l2-ctl", "-d", self.device, *args],
-            text=True, capture_output=True, timeout=8
+            text=True,
+            capture_output=True,
+            timeout=8,
         )
         if check and result.returncode:
-            raise RuntimeError((result.stderr or result.stdout or "v4l2-ctl failed").strip())
+            raise RuntimeError(
+                (result.stderr or result.stdout or "v4l2-ctl failed").strip()
+            )
         return result.stdout
 
     def _read_actual_mode(self, fallback):
@@ -94,31 +118,34 @@ class RawMjpegStream:
         width, height, fps = int(width), int(height), int(fps)
         if width < 1 or height < 1 or fps < 1 or fps > 60:
             raise ValueError("invalid video mode")
-        previous_mode = (self.width, self.height, self.fps)
         self.stop()
-        try:
-            self._run_v4l2([
-                "--set-fmt-video", f"width={width},height={height},pixelformat=MJPG",
-                "--set-parm", str(fps)
-            ])
-            self.width, self.height, self.fps = self._read_actual_mode((width, height, fps))
-            with self.condition:
-                self.latest = None
-                self.sequence = 0
-                self.frame_times.clear()
-                self.condition.notify_all()
-        except Exception:
-            self.width, self.height, self.fps = previous_mode
-            raise
-        finally:
-            self.start()
+        self._run_v4l2(
+            [
+                "--set-fmt-video",
+                f"width={width},height={height},pixelformat=MJPG",
+                "--set-parm",
+                str(fps),
+            ]
+        )
+        self.width, self.height, self.fps = self._read_actual_mode(
+            (width, height, fps)
+        )
+        with self.condition:
+            self.latest = None
+            self.sequence = 0
+            self.frame_times.clear()
+            self.condition.notify_all()
+        self.start()
 
     def start(self):
         if self.running:
             return
-        self.process = subprocess.Popen([
-            "v4l2-ctl", "-d", self.device, "--stream-mmap", "--stream-to=-"
-        ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        self.process = subprocess.Popen(
+            ["v4l2-ctl", "-d", self.device, "--stream-mmap", "--stream-to=-"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            bufsize=0,
+        )
         self.running = True
         self.started_at = time.monotonic()
         self.error = None
@@ -129,10 +156,7 @@ class RawMjpegStream:
         self.running = False
         if self.process:
             self.process.terminate()
-            try:
-                self.process.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
+            self.process.wait()
             self.process = None
         if self.thread and self.thread is not threading.current_thread():
             self.thread.join(timeout=1)
@@ -155,8 +179,8 @@ class RawMjpegStream:
                     if start:
                         del buffer[:start]
                     break
-                frame = bytes(buffer[start:end + 2])
-                del buffer[:end + 2]
+                frame = bytes(buffer[start : end + 2])
+                del buffer[: end + 2]
                 with self.condition:
                     self.latest = frame
                     self.sequence += 1
@@ -169,7 +193,9 @@ class RawMjpegStream:
 
     def next_frame(self, last_sequence=0, timeout=2):
         with self.condition:
-            self.condition.wait_for(lambda: self.sequence > last_sequence or not self.running, timeout)
+            self.condition.wait_for(
+                lambda: self.sequence > last_sequence or not self.running, timeout
+            )
             return self.sequence, self.latest
 
     def status(self):
@@ -178,18 +204,29 @@ class RawMjpegStream:
             self.frame_times.popleft()
         received_fps = 0.0
         if len(self.frame_times) > 1:
-            received_fps = (len(self.frame_times) - 1) / (self.frame_times[-1] - self.frame_times[0])
-        return {"running": self.running, "device": self.device, "width": self.width,
-                "height": self.height, "fps": self.fps,
-                "received_fps": round(received_fps, 1), "error": self.error}
+            received_fps = (len(self.frame_times) - 1) / (
+                self.frame_times[-1] - self.frame_times[0]
+            )
+        return {
+            "running": self.running,
+            "device": self.device,
+            "width": self.width,
+            "height": self.height,
+            "fps": self.fps,
+            "received_fps": round(received_fps, 1),
+            "error": self.error,
+        }
 
 
 def create_app(stream, controls):
     app = Flask(__name__)
     modes = [
-        {"width": 2592, "height": 1944, "fps": 50}, {"width": 2560, "height": 1440, "fps": 60},
-        {"width": 1920, "height": 1080, "fps": 60}, {"width": 1280, "height": 960, "fps": 50},
-        {"width": 1280, "height": 720, "fps": 60}, {"width": 640, "height": 480, "fps": 50},
+        {"width": 2592, "height": 1944, "fps": 50},
+        {"width": 2560, "height": 1440, "fps": 60},
+        {"width": 1920, "height": 1080, "fps": 60},
+        {"width": 1280, "height": 960, "fps": 50},
+        {"width": 1280, "height": 720, "fps": 60},
+        {"width": 640, "height": 480, "fps": 50},
     ]
 
     @app.get("/")
@@ -206,37 +243,57 @@ def create_app(stream, controls):
                     if not stream.running:
                         break
                     continue
-                yield b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(frame)).encode() + b"\r\n\r\n" + frame + b"\r\n"
+                yield (
+                    b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                    + str(len(frame)).encode()
+                    + b"\r\n\r\n"
+                    + frame
+                    + b"\r\n"
+                )
+
         return Response(frames(), mimetype="multipart/x-mixed-replace; boundary=frame")
 
     @app.get("/api/status")
     def status():
-        return jsonify({"camera": stream.status(), "controls": controls.list_controls(), "modes": modes})
+        return jsonify(
+            {
+                "camera": stream.status(),
+                "controls": controls.list_controls(),
+                "modes": modes,
+            }
+        )
 
     @app.post("/api/mode")
     def mode():
         data = request.get_json(force=True, silent=True) or {}
-        try:
-            requested = {
-                "width": int(data["width"]),
-                "height": int(data["height"]),
-                "fps": int(data["fps"]),
-            }
-            if requested not in modes:
-                raise ValueError("unsupported video mode")
-            stream.configure(requested["width"], requested["height"], requested["fps"])
-            return status()
-        except Exception as exc:
-            return jsonify({"error": str(exc)}), 400
+        requested = {
+            "width": int(data["width"]),
+            "height": int(data["height"]),
+            "fps": int(data["fps"]),
+        }
+        if requested not in modes:
+            raise ValueError("unsupported video mode")
+        stream.configure(requested["width"], requested["height"], requested["fps"])
+        return status()
 
     @app.post("/api/control")
     def control():
         data = request.get_json(force=True, silent=True) or {}
-        try:
-            updated = controls.set_control(str(data["name"]), int(data["value"]))
-            return jsonify({"camera": stream.status(), "controls": updated, "modes": modes})
-        except Exception as exc:
-            return jsonify({"error": str(exc)}), 400
+        updated = controls.set_control(str(data["name"]), int(data["value"]))
+        return jsonify(
+            {"camera": stream.status(), "controls": updated, "modes": modes}
+        )
+
+    @app.post("/api/controls")
+    def update_controls():
+        data = request.get_json(force=True, silent=True) or {}
+        values = data.get("controls")
+        if not isinstance(values, dict):
+            raise ValueError("controls must be an object")
+        updated = controls.set_controls(values)
+        return jsonify(
+            {"camera": stream.status(), "controls": updated, "modes": modes}
+        )
 
     return app
 
@@ -252,11 +309,15 @@ def main():
     args = parser.parse_args()
     if not Path(args.device).exists():
         raise SystemExit(f"camera device does not exist: {args.device}")
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
+    )
     stream = RawMjpegStream(args.device, args.width, args.height, args.fps)
     stream.configure(args.width, args.height, args.fps)
     try:
-        create_app(stream, V4L2Controls(args.device)).run(args.host, args.port, threaded=True)
+        create_app(stream, V4L2Controls(args.device)).run(
+            args.host, args.port, threaded=True
+        )
     finally:
         stream.stop()
 

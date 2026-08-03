@@ -115,9 +115,6 @@ def draw_detection_result(image, box):
     right = min(IMAGE_WIDTH - 1, right + 4)
     bottom = min(IMAGE_HEIGHT - 1, bottom + 4)
 
-    fill = result.copy()
-    cv2.rectangle(fill, (left, top), (right, bottom), (35, 65, 245), -1)
-    cv2.addWeighted(fill, 0.08, result, 0.92, 0, result)
     cv2.rectangle(
         result,
         (left, top),

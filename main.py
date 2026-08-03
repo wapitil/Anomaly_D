@@ -1,24 +1,26 @@
 import logging
+import time
 from pathlib import Path
-from queue import Empty, Queue
+from queue import Queue
 
 from hardware.device import alarm_off, alarm_on, check_all_device
 from rdk_server.client import local_url_from_config, report_detection
-from rdk_server.server import start_local_server_in_background
+from rdk_server.server import local_device_is_stopped, start_local_server_in_background
 from vision.detect import DEFECT_NAME, VisionDetector
 from vision.patchcore import build_normal_bank
-from vision.train import NormalSampleRecorder
+from vision.train import CAPTURE_INTERVAL, NormalSampleRecorder
 
 logger = logging.getLogger(__name__)
 PROJECT_DIR = Path(__file__).resolve().parent
 LOCAL_CONFIG_PATH = PROJECT_DIR / "rdk_server" / "local_config.json"
 NORMAL_IMAGES_DIR = PROJECT_DIR / "data" / "normal_images"
+LEARNING_IMAGES_DIR = PROJECT_DIR / "data" / "learning_images"
 DEFECT_IMAGES_DIR = PROJECT_DIR / "data" / "defect_images"
 MEMORY_BANK_PATH = PROJECT_DIR / "models" / "current_memory_bank.npz"
 
 
 def setup_logging():
-    """设置主程序及后台线程使用的日志格式。"""
+    """设置主程序使用的日志格式。"""
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
@@ -27,12 +29,7 @@ def setup_logging():
 
 
 def start_detector_if_ready():
-    """正常特征库可用时启动检测器。
-
-    成功时返回已经加载 normal bank、BPU 模型并打开摄像头的检测器。没有
-    normal bank 或启动失败时返回 ``None``，同时释放已经打开的资源。主程序不会
-    因此退出，仍可继续接收学习、停机和复机事件。
-    """
+    """正常特征库可用时启动检测器。"""
     if not MEMORY_BANK_PATH.exists():
         logger.warning("未找到正常特征，暂不启动检测: %s", MEMORY_BANK_PATH)
         return None
@@ -41,13 +38,8 @@ def start_detector_if_ready():
         memory_bank_path=MEMORY_BANK_PATH,
         defect_images_dir=DEFECT_IMAGES_DIR,
     )
-    try:
-        detector.load()
-        detector.open()
-    except Exception:
-        detector.close()
-        logger.exception("检测器启动失败，暂不检测。请重新学习生成最新格式的正常特征")
-        return None
+    detector.load()
+    detector.open()
 
     logger.info("检测器已启动")
     return detector
@@ -60,40 +52,46 @@ def stop_detector(detector):
         logger.info("检测器已关闭")
 
 
-def run_detection_cycle(detector, local_url):
-    """检测一帧画面；正常帧只记录日志，异常帧保存热力图并上报。"""
-    if detector is None:
+def archive_current_bank():
+    if not MEMORY_BANK_PATH.exists():
         return
 
-    try:
-        result = detector.detect_once()
-        if result["skipped"]:
-            logger.info(
-                "当前画面没有有效布面，跳过异常检测: mode=%s",
-                result["fabric_mode"],
-            )
-        elif result["is_anomaly"]:
-            logger.warning(
-                "PatchCore 检测到异常: score=%.6f threshold=%.6f valid_patches=%d",
-                result["score"],
-                result["threshold"],
-                result["valid_patch_count"],
-            )
-            report_detection(
-                DEFECT_NAME,
-                local_url=local_url,
-                image_path=result["image_path"],
-                defects=result["defects"],
-            )
-        else:
-            logger.info(
-                "PatchCore 检测正常: score=%.6f threshold=%.6f valid_patches=%d",
-                result["score"],
-                result["threshold"],
-                result["valid_patch_count"],
-            )
-    except Exception:
-        logger.exception("检测失败")
+    previous_path = MEMORY_BANK_PATH.with_name("previous_memory_bank.npz")
+    MEMORY_BANK_PATH.replace(previous_path)
+    logger.warning("旧 normal bank 已归档: %s", previous_path)
+
+
+def run_detection_cycle(detector, local_url):
+    """检测一帧画面；正常帧只记录日志，异常帧保存框选结果并上报。"""
+    if detector is None:
+        return "skipped"
+
+    result = detector.detect_once()
+    if result["status"] == "skipped":
+        logger.info(
+            "当前画面有效布面不足，跳过异常检测: mode=%s",
+            result["fabric_mode"],
+        )
+    elif result["status"] == "anomaly":
+        logger.warning(
+            "PatchCore 检测到异常: score=%.6f threshold=%.6f valid_patches=%d",
+            result["score"],
+            result["threshold"],
+            result["valid_patch_count"],
+        )
+        report_detection(
+            DEFECT_NAME,
+            local_url=local_url,
+            image_path=result["image_path"],
+        )
+    else:
+        logger.info(
+            "PatchCore 检测正常: score=%.6f threshold=%.6f valid_patches=%d",
+            result["score"],
+            result["threshold"],
+            result["valid_patch_count"],
+        )
+    return result["status"]
 
 
 def main():
@@ -102,12 +100,16 @@ def main():
     local_url = local_url_from_config(LOCAL_CONFIG_PATH)
 
     learning_active = False
+    detection_trip_active = False
+    detection_paused = False
+    next_learning_time = 0.0
+    next_detection_time = 0.0
 
     # 正常样本采集器
     normal_recorder = NormalSampleRecorder(
         image_dir=NORMAL_IMAGES_DIR,
-        target_count=60,
-        sample_interval=0.5,  # 采样的间隔
+        inspection_dir=LEARNING_IMAGES_DIR,
+        learning_trips=2,
         output_size=(320, 180),
     )
     event_queue = Queue()
@@ -116,20 +118,59 @@ def main():
     logger.info("检测结果将上报到本地端: %s", local_url)
 
     check_all_device(event_queue)
-    detector = start_detector_if_ready()
-    machine_stopped = False
+    machine_stopped = local_device_is_stopped()
+    if machine_stopped:
+        alarm_on()
+        detector = None
+        logger.warning("恢复本地停机状态，等待网页下发复机命令")
+    else:
+        detector = start_detector_if_ready()
 
     while True:
-        try:
-            event = event_queue.get(timeout=0.01)
-        except Empty:
-            if not learning_active and not machine_stopped:
-                run_detection_cycle(detector, local_url)
+        if event_queue.empty():
+            now = time.monotonic()
+            if learning_active and normal_recorder.is_recording:
+                if now >= next_learning_time:
+                    normal_recorder.capture_once()
+
+                    # 学习和正式检测都按相同的 0.5 秒总周期取图。
+                    next_learning_time += CAPTURE_INTERVAL
+                    if next_learning_time < time.monotonic():
+                        next_learning_time = time.monotonic() + CAPTURE_INTERVAL
+                else:
+                    time.sleep(0.005)
+                continue
+
+            can_detect = (
+                detection_trip_active
+                and not detection_paused
+                and not learning_active
+                and not machine_stopped
+            )
+            if can_detect and now >= next_detection_time:
+                status = run_detection_cycle(detector, local_url)
+
+                # 第一次缺陷异常上报后暂停本趟，不再继续取图检测。
+                if status == "anomaly":
+                    detection_paused = True
+                    logger.warning("本趟检测已暂停，等待停机或复机命令")
+
+                # 保持每张画面的总周期为 0.5 秒。
+                next_detection_time += CAPTURE_INTERVAL
+                if next_detection_time < time.monotonic():
+                    next_detection_time = time.monotonic() + CAPTURE_INTERVAL
+            else:
+                time.sleep(0.005)
             continue
+        event = event_queue.get()
 
         if event == "停机":
             if not machine_stopped:
                 logger.warning("收到停机命令，停止检测并打开报警")
+                if learning_active:
+                    normal_recorder.close()
+                    learning_active = False
+                    logger.warning("当前学习已中止，需要重新发起学习")
                 stop_detector(detector)
                 detector = None
                 alarm_on()
@@ -142,8 +183,11 @@ def main():
                 logger.info("收到复机命令，关闭报警并恢复检测")
                 detector = start_detector_if_ready()
                 machine_stopped = False
+                detection_paused = False
+                next_detection_time = time.monotonic()
             else:
                 logger.info("收到复机命令，已关闭报警灯")
+                detection_paused = False
             continue
 
         if machine_stopped:
@@ -158,39 +202,49 @@ def main():
             # 学习采样要使用摄像头。进入学习流程前，先释放检测摄像头。
             stop_detector(detector)
             detector = None
+            detection_trip_active = False
+            archive_current_bank()
 
             normal_recorder.prepare_learning()
             learning_active = True
-            logger.info("收到学习请求，等待左限位开始保存: %s", NORMAL_IMAGES_DIR)
+            logger.info("收到学习请求，等待开始限位触发: %s", NORMAL_IMAGES_DIR)
 
-        elif event == "左限位":
+        elif event == "开始限位":
             if learning_active and not normal_recorder.is_recording:
-                logger.info("左限位触发，开始本趟正常样本保存")
-                try:
-                    normal_recorder.start_recording()
-                except Exception:
-                    logger.exception("正常样本保存启动失败")
-                    learning_active = False
-                    detector = start_detector_if_ready()
+                logger.info("开始限位触发，开始本趟固定周期学习")
+                normal_recorder.start_recording()
+                next_learning_time = time.monotonic()
+            elif detector is not None and not detection_paused:
+                detection_trip_active = True
+                next_detection_time = time.monotonic()
+                logger.info("开始限位触发，开始本趟正式检测")
 
-        elif event == "右限位":
+        elif event == "停止限位":
             if normal_recorder.is_recording:
-                normal_recorder.stop_recording()
+                trip_completed = normal_recorder.finish_trip()
+                if not trip_completed:
+                    continue
 
-                if normal_recorder.is_enough():
+                if normal_recorder.is_complete():
                     learning_active = False
-                    logger.info("正常样本数量足够，开始建立 normal bank")
-                    try:
-                        build_normal_bank(NORMAL_IMAGES_DIR, MEMORY_BANK_PATH)
-                    except Exception:
-                        logger.exception("normal bank 建立失败，继续使用上一次学习结果")
+                    normal_recorder.close()
+                    logger.info("两趟学习完成，开始建立 normal bank")
+                    build_normal_bank(
+                        NORMAL_IMAGES_DIR,
+                        MEMORY_BANK_PATH,
+                        mask_dir=normal_recorder.mask_dir,
+                        color_threshold=normal_recorder.color_threshold,
+                        fabric_colors=normal_recorder.fabric_colors,
+                    )
                     detector = start_detector_if_ready()
                 else:
                     logger.info(
-                        "正常样本数量不足，等待下一次左限位继续保存: %d/%d",
-                        normal_recorder.saved_count,
-                        normal_recorder.target_count,
+                        "第 %d/%d 趟学习完成，等待开始限位触发下一趟",
+                        normal_recorder.completed_trips,
+                        normal_recorder.learning_trips,
                     )
+            elif detection_trip_active:
+                detection_trip_active = False
 
 
 if __name__ == "__main__":

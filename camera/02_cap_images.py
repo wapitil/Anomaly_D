@@ -4,74 +4,35 @@ import queue
 import re
 import subprocess
 import sys
-import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
-import Hobot.GPIO as GPIO
-
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from hardware.device import START_PIN, STOP_PIN, cleanup_gpio, start_position_monitor
 from vision.fabric import prepare_camera_jpeg, warm_up_opencv
 
 JPEG_START = b"\xff\xd8"
 JPEG_END = b"\xff\xd9"
-START_PIN = 5
-STOP_PIN = 3
 
 logger = logging.getLogger("capture_images")
-last_position = None
-position_lock = threading.Lock()
 gpio_initialized = False
 
 
 # 步骤 1: 初始化开始和停止限位器，使用物理引脚编号。
-def setup_gpio(start_pin, stop_pin):
+def start_capture_switches(event_queue, start_pin, stop_pin):
     global gpio_initialized
 
-    GPIO.setmode(GPIO.BOARD)
-    GPIO.setup(start_pin, GPIO.IN)
-    GPIO.setup(stop_pin, GPIO.IN)
+    start_position_monitor(
+        event_queue,
+        start_pin=start_pin,
+        stop_pin=stop_pin,
+        start_event="开始拍照",
+        stop_event="停止拍照",
+    )
     gpio_initialized = True
-
-
-def position_detect(channel, event_name, event_queue):
-    global last_position
-
-    while True:
-        detected = GPIO.wait_for_edge(
-            channel,
-            GPIO.FALLING,
-            bouncetime=200,
-            timeout=1000,
-        )
-        if detected != channel:
-            continue
-
-        with position_lock:
-            if channel == last_position:
-                logger.info("重复触发，忽略: pin=%s", channel)
-                continue
-            last_position = channel
-
-        logger.info("GPIO 触发: pin=%s, event=%s", channel, event_name)
-        event_queue.put(event_name)
-
-
-def check_all_device(event_queue, start_pin, stop_pin):
-    setup_gpio(start_pin, stop_pin)
-    threading.Thread(
-        target=position_detect,
-        args=(start_pin, "开始拍照", event_queue),
-        daemon=True,
-    ).start()
-    threading.Thread(
-        target=position_detect,
-        args=(stop_pin, "停止拍照", event_queue),
-        daemon=True,
-    ).start()
     print(f"1. GPIO 已初始化: START_PIN={start_pin}, STOP_PIN={stop_pin}")
 
 
@@ -150,12 +111,12 @@ def iter_mjpeg_frames(process):
             yield frame
 
 
-# 步骤 4-6: START_PIN 延时后拍照，STOP_PIN 暂停并等待下一次行程。
+# 步骤 4-6: 每次 START_PIN 到 STOP_PIN 算一趟，完成两趟后结束。
 def capture_images(
     device,
     output_dir,
     mask_dir,
-    count,
+    target_trips,
     warmup_frames,
     interval_seconds,
     start_delay_seconds,
@@ -163,12 +124,10 @@ def capture_images(
     fabric_points,
     color_threshold,
     safety_margin,
-    first_edge_frames,
-    exit_edge_from,
 ):
     command = ["v4l2-ctl", "-d", device, "--stream-mmap", "--stream-to=-"]
     process = subprocess.Popen(
-        command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0
     )
 
     saved = 0
@@ -177,6 +136,7 @@ def capture_images(
     capturing = False
     capture_start_time = None
     trip_frame = 0
+    completed_trips = 0
 
     print("4. 等待 START_PIN 触发...")
 
@@ -186,20 +146,28 @@ def capture_images(
                 while True:
                     event = event_queue.get_nowait()
                     if event == "开始拍照":
+                        if capturing or capture_start_time is not None:
+                            continue
                         capture_start_time = time.monotonic() + start_delay_seconds
                         print(
-                            f"5. START_PIN 已触发，等待 {start_delay_seconds} 秒后开始拍照"
+                            f"5. 第 {completed_trips + 1}/{target_trips} 趟 START_PIN "
+                            f"已触发，等待 {start_delay_seconds} 秒后开始拍照"
                         )
-                    elif event == "停止拍照" and (
-                        capturing or capture_start_time is not None
-                    ):
+                    elif event == "停止拍照" and capturing:
                         capturing = False
-                        capture_start_time = None
                         seen = 0
+                        completed_trips += 1
                         print(
-                            f"6. STOP_PIN 已触发，暂停拍照，已保存 {saved} 张；"
-                            "等待下一次 START_PIN"
+                            f"6. 第 {completed_trips}/{target_trips} 趟完成，"
+                            f"本趟保存 {trip_frame} 张，累计保存 {saved} 张"
                         )
+                        if completed_trips >= target_trips:
+                            print(f"6. 已完成目标 {target_trips} 趟，结束采集")
+                            return saved
+                        print("4. 等待下一次 START_PIN 触发...")
+                    elif event == "停止拍照" and capture_start_time is not None:
+                        capture_start_time = None
+                        print("6. 等待期间触发 STOP_PIN，本趟已取消")
             except queue.Empty:
                 pass
 
@@ -212,7 +180,7 @@ def capture_images(
                 seen = 0
                 trip_frame = 0
                 next_save_time = time.monotonic()
-                print("5. 等待结束，开始拍照")
+                print(f"5. 等待结束，开始第 {completed_trips + 1}/{target_trips} 趟")
 
             if not capturing:
                 continue
@@ -227,14 +195,11 @@ def capture_images(
 
             next_save_time = now + interval_seconds
             trip_frame += 1
-            check_fabric = (
-                trip_frame <= first_edge_frames or trip_frame >= exit_edge_from
-            )
 
             try:
                 prepared = prepare_camera_jpeg(
                     frame,
-                    check_fabric,
+                    True,
                     fabric_points,
                     color_threshold,
                     safety_margin=safety_margin,
@@ -251,20 +216,23 @@ def capture_images(
             mask_path.write_bytes(mask_output)
 
             print(
-                f"5. 保存图片 {saved:03d}/{count}: {image_path} "
-                f"(本趟第 {trip_frame} 张, {mode}, "
+                f"5. 保存图片 {saved:04d}: {image_path} "
+                f"(第 {completed_trips + 1}/{target_trips} 趟第 {trip_frame} 张, "
+                f"{mode}, "
                 f"布面 {fabric_ratio:.1%})"
             )
 
-            if saved >= count:
-                print(f"6. 已达到目标数量 {count} 张，结束采集")
-                return saved
+        error_message = process.stderr.read().decode(errors="replace").strip()
+        if process.wait(timeout=1) != 0:
+            raise RuntimeError(error_message or "摄像头视频流意外停止")
     finally:
-        process.terminate()
-        try:
-            process.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            process.kill()
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
 
     return saved
 
@@ -280,22 +248,19 @@ def parse_args():
 def main():
     args = parse_args()
 
-    count = 65
+    target_trips = 2
     width = 1920
     height = 1080
     fps = 60
     warmup_frames = 10
-    interval_seconds = 0.25
+    interval_seconds = 0.5
     start_delay_seconds = 11
     fabric_points = [(1500, 500)]
     color_threshold = 24
 
     safety_margin = 2  # 向内迁移的距离
-    first_edge_frames = 3
-    exit_edge_from = 60
-
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    session_dir = Path("images") / timestamp
+    session_dir = Path(__file__).resolve().parent / "images" / timestamp
     output_dir = session_dir
     mask_dir = session_dir / "masks"
 
@@ -307,7 +272,7 @@ def main():
         raise ValueError("START_PIN 和 STOP_PIN 不能使用同一个引脚")
 
     event_queue = queue.Queue()
-    check_all_device(event_queue, args.start_pin, args.stop_pin)
+    start_capture_switches(event_queue, args.start_pin, args.stop_pin)
 
     # 步骤 2: 为本次采集创建单独的图片目录。
     print(f"2. 准备输出目录: {session_dir}")
@@ -322,7 +287,7 @@ def main():
         args.device,
         output_dir,
         mask_dir,
-        count,
+        target_trips,
         warmup_frames,
         interval_seconds,
         start_delay_seconds,
@@ -330,12 +295,10 @@ def main():
         fabric_points,
         color_threshold,
         safety_margin,
-        first_edge_frames,
-        exit_edge_from,
     )
 
     # 步骤 7: 输出本次实际采集数量和保存位置。
-    print(f"7. 完成: 共保存 {saved} 张图片到 {output_dir}")
+    print(f"7. 完成: 共完成 {target_trips} 趟，保存 {saved} 张图片到 {output_dir}")
     return 0
 
 
@@ -350,4 +313,4 @@ if __name__ == "__main__":
         raise SystemExit(1)
     finally:
         if gpio_initialized:
-            GPIO.cleanup()
+            cleanup_gpio()
