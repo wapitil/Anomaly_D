@@ -1,104 +1,90 @@
 # Huahong Vision Pipeline
 
-主程序负责设备事件、正常样本学习、PatchCore 异常检测和结果上报。
+本项目运行在 RDK 设备上，负责布面学习、PatchCore 异常检测、硬件报警、停机/复机处理，以及向总服务端上报异常。
 
-异常上报使用压缩后的 YOLO 检测结果图，在原始画面上框选主要异常区域。
-
-![](docs/imgs/detection.jpg)
-## 目录
-
-```text
-main.py                 主流程、运行参数和数据路径
-vision/                 布面判断、学习、特征提取和异常检测
-models/                 BPU 模型和当前 memory bank
-data/normal_images/     本次学习拍摄的正常图片
-data/defect_images/     检测生成的异常原图、三联诊断图和压缩 YOLO 图
-hardware/               GPIO、限位器和报警灯
-rdk_server/             本地状态及上报服务
-camera/                 相机预览和采集调试工具
-tools/                  PatchCore 和服务器验证工具
-scripts/                开机自启脚本
-docs/                   部署说明
-```
-
-## 启动
-
-首次运行或修改 C++ 后先编译：
+## 生产入口
 
 ```bash
-bash vision/build_extractor.sh
-```
-
-然后启动主程序：
-
-```bash
+cd /app/huahong/20260601_pipeline
 python3 main.py
 ```
 
-`main.py` 会在同一进程内启动端口 `8001` 的 RDK Server，并直接接收总服务器下发的
-停机和复机命令。生产环境不要再单独运行 `python3 -m rdk_server.server`。
+`main.py` 是唯一生产入口。它启动本地 RDK Server、监听 GPIO 事件，并协调学习、检测、报警和图片归档。生产运行时不要同时启动摄像头预览、拍照工具或独立 RDK Server，它们会占用相同的摄像头、GPIO 或端口。
+
+## 子模块
+
+| 路径 | 用途 | 重点 |
+| --- | --- | --- |
+| `vision/` | 布面识别、BPU 特征提取、学习建库和异常检测 | 生产视觉算法，详见 `vision/README.md` |
+| `hardware/` | GPIO 输入监听、报警继电器和三色灯 | 所有引脚使用 BOARD 编号 |
+| `rdk_server/` | 本地状态、设备登记、异常上报、总服务端命令轮询 | 生产时由 `main.py` 在同一进程启动 |
+| `data/` | 学习数据、检查图片和异常归档 | 目录名称直接说明数据用途 |
+| `models/` | 当前 normal bank、上一版 bank 和 BPU 模型 | 生产程序只依赖这里保留的三个文件 |
+| `camera/` | 摄像头预览和独立采集 | 仅用于现场调试和校准数据采集 |
+| `tools/` | 日常联调菜单 | 已移除完成使命的一次性算法测试脚本 |
+| `scripts/` | systemd 开机自启安装和卸载 | 部署时使用 |
+| `docs/` | 跨模块部署说明和示例图片 | 开机自启见 `docs/autostart.md` |
+
+`archives/` 是历史手工备份，不被任何生产代码读取。部署新设备时不要复制该目录。
+
+## 数据目录
+
+```text
+data/
+├── normal_training_images/       通过布面筛选、实际用于建立 normal bank 的图片和 mask
+├── learning_inspection_images/   两趟学习期间保存的现场检查图片，不参与建库
+└── anomaly_images/               异常、误报、停机和布面不足测试图片
+```
+
+详细文件结构和清理规则见 `data/README.md`。
+
+## 学习流程
+
+```text
+收到学习请求
+  -> 归档当前 bank 为 previous_memory_bank.npz
+  -> 释放检测摄像头
+  -> 等待开始限位
+  -> 标定当前布面的颜色阈值和参考颜色
+  -> 连续两趟采集
+  -> 布面不足的图片只进入检查目录
+  -> 合格图片进入 normal_training_images
+  -> 建立 current_memory_bank.npz
+  -> 重新启动检测器
+```
+
+学习图片统一缩放为 `320x180`。只有 mask 内的有效布面 patch 参与建库，背景和补齐的上下文不参与评分。
 
 ## 检测流程
 
 ```text
-摄像头画面
-  -> 布面 mask
-  -> mask 外生成有限宽度的布面上下文，不再涂纯黑
-  -> 320x180 模型输入
-  -> 常驻 BPU ResNet18 提取 layer2/layer3
-  -> PatchCore 920 个局部特征
-  -> 与 10% normal memory bank 做最近邻评分
-  -> patch 中心位于真实 mask 内才参与评分
-  -> 最终布面占比低于 80% 时跳过，不判异常
-  -> 正常帧不落盘
-  -> 异常帧保存原图和三联诊断图，上传压缩 YOLO 图
+开始限位
+  -> 每 0.5 秒读取一帧
+  -> 生成布面 mask
+  -> 布面不足：跳过模型检测，按需保存测试二联图
+  -> 提取 layer2/layer3 特征
+  -> 与 normal bank 做最近邻评分
+  -> 超过阈值：保存待确认图片并上报
+  -> 收到停机：归档到 anomaly_images/停机
+  -> 收到复机：归档到 anomaly_images/误报
 ```
 
-每次异常会保存同一时间戳的三张图片：`*_original.jpg` 是未经绘制的原始分辨率
-相机画面，`*_result.jpg` 横向展示原图、热力图和框选图，`*_yolo.jpg` 是限制宽度并
-压缩过的上传图片。网页只上传 YOLO 图，原图和三联图保留在设备本地用于后续训练和
-排查误报。
+异常最终保留原图、`320x180` 图和三联诊断图。用于接口上传的压缩框选图只在待确认阶段存在，分类完成后删除。
 
-C++ 提取器在检测器启动时加载一次模型，每张图片完成后释放本次 BPU task，停机、
-学习或程序退出时才关闭。不要同时从多个线程调用同一个提取器。
-
-## 学习流程
-
-学习请求到达后，主程序释放检测摄像头并清空 `data/normal_images/`。每次开始限位
-（BOARD 物理引脚 3）触发后先等待 11 秒，再按 0.5 秒固定周期采图，到停止限位
-（BOARD 物理引脚 5）结束，共学习两趟。停止限位回到下一次开始限位的回程不拍照。
-学习请求会先把当前 bank 归档为 `models/previous_memory_bank.npz`，确保新布不使用
-旧模型。延时结束后先连续取 5 帧，只分析当前光照下的布面 Lab 色差，不保存为正常
-样本；使用 5 次结果的中位数作为新阈值，并从多帧采样颜色中学习本批布面的 LAB
-参考颜色，从下一帧才开始保存。检测时先用参考颜色找出当前三个采样点中真正落在布面
-上的点，再使用该点在当前光照下的颜色分割，背景采样点不会再被定义成布面。
-每张画面都做布面判断。最终直线 mask 的布面占比低于 80% 时直接舍弃，不保存为
-学习样本；达到 80% 才保存图片及对应 mask。所有合格图片共用
-一个 normal bank，不区分完整布面或部分布面；建库时只加入 mask 内缩后的纯布面 patch，
-背景不会进入 bank。真实 mask 不向内缩，patch 中心位于布面内就参与建库和检测。
-mask 外只生成模型感受野需要的有限上下文：直线边界优先镜像布面，其他区域使用局部
-图像修复，生成区域不参与评分。所有候选图片另外保存在 `data/learning_images/` 供检查。
-
-两趟结束后使用这些合格图片建立 `models/current_memory_bank.npz`。所有布面 patch
-共同校准一个 PatchCore 异常阈值，图片分数保持为最大有效 patch 距离。bank 同时保存
-该异常阈值和本轮自动标定的布面色差阈值。正式检测保持相同取图周期，并对
-每张画面执行布面分割，不依赖学习时的帧号或机器位置。新 bank 完整写入前不会覆盖旧 bank。
-
-## 调试工具
-
-常用相机和服务器工具：
+## 日常联调
 
 ```bash
 python3 tools/run_tools.py
 ```
 
-GPIO 按钮、限位器、指示灯和报警输出使用统一硬件测试台：
+菜单可启动相机预览、独立采图、临时 RDK Server、测试异常上报和状态检查。生产主程序启动前应退出菜单。
+
+## 首次部署
+
+BPU C++ 提取器需要编译时运行：
 
 ```bash
-python3 -m hardware.test_hardware
+bash vision/build_extractor.sh
 ```
 
-可以一次测试全部外部输入，也可以从菜单选择单个设备。完整引脚表和操作说明见
-`hardware/README.md`。
-
-PatchCore 验证命令见 `tools/PATCHCORE.md`。
+开机自启安装方法见 `docs/autostart.md`。

@@ -1,1 +1,1 @@
-"""Project maintenance and verification tools."""
+"""现场相机、采集和本地服务联调工具。"""

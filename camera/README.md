@@ -2,6 +2,17 @@
 
 独立摄像头调试页面，用于查看 `/dev/video0` 实时画面并调整 V4L2 参数。
 
+## 文件职责
+
+| 文件 | 用途 |
+| --- | --- |
+| `01_app.py` | 提供实时预览页面和 V4L2 参数调整接口 |
+| `templates/index.html` | 相机预览页面 |
+| `run.sh` | 启动预览服务 |
+| `02_cap_images.py` | 按开始/停止限位采集独立校准数据 |
+
+该模块只用于现场调试，不被生产 `main.py` 导入。预览和采集都会独占摄像头，不能与正式检测同时运行。
+
 ## 启动
 
 ```bash
@@ -70,25 +81,3 @@ masks/0001.png
 
 5. 采集时建议让两趟覆盖真实检测场景，包括不同位置、亮度、背景和目标状态。当前参数
    为等待 11 秒、目标两趟、每 `0.5` 秒保存一张，直接在 `main()` 开头修改即可。
-
-## 传统颜色分割布面
-
-`03_segment_fabric.py` 是单张图片调试入口，不使用模型。实际处理函数放在
-`vision/fabric.py`，通过缩小图、Lab 色差、形态学处理、取样点连通区域和直线
-拟合得到布面掩膜；边界可以来自任意方向。
-
-在脚本 `main()` 开头修改输入图片、输出目录、布面取样点和颜色阈值，然后直接运行：
-
-```python
-input_path = Path("camera/images/example.jpg")
-output_dir = Path("camera/result/fabric_compare")
-fabric_points = [(1500, 500)]
-color_threshold = 24
-```
-
-```bash
-cd /app/huahong/20260601_pipeline
-python3 camera/03_segment_fabric.py
-```
-
-取样点必须落在需要保留的布面内部。脚本保存 `fabric_mask.png`、原图/结果左右排列的 `comparison.jpg`、最终 `320x180` 的 `model_input.jpg` 和 `model_input_mask.png`，不会弹出窗口。边界漏检时增大 `color_threshold`，把非布面带入时减小它；布面颜色受光照影响较大时，可以在 `fabric_points` 中增加取样点。

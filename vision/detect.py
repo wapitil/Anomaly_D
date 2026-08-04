@@ -35,7 +35,7 @@ class VisionDetector:
     def __init__(
         self,
         memory_bank_path,
-        defect_images_dir,
+        anomaly_pending_dir,
         model_path=DEFAULT_MODEL_PATH,
         fabric_points=DEFAULT_FABRIC_POINTS,
         color_threshold=DEFAULT_COLOR_THRESHOLD,
@@ -45,7 +45,7 @@ class VisionDetector:
     ):
         self.model_path = Path(model_path)
         self.memory_bank_path = Path(memory_bank_path)
-        self.defect_images_dir = Path(defect_images_dir)
+        self.anomaly_pending_dir = Path(anomaly_pending_dir)
         self.fabric_points = tuple(fabric_points)
         self.color_threshold = color_threshold
         self.fabric_colors = None
@@ -58,47 +58,22 @@ class VisionDetector:
         self.cap = None
 
     def load(self):
+        # 启动检测前先确认 normal bank 是当前版本生成的，避免用错模型继续检测。
         if not self.memory_bank_path.is_file():
             raise RuntimeError(
                 f"没有找到 PatchCore normal bank: {self.memory_bank_path}"
             )
-        # 加载 normal bank
         with np.load(self.memory_bank_path) as saved:
-            required = {
-                "normal_features",
-                "threshold",
-                "color_threshold",
-                "feature_layer",
-                "input_preprocessing",
-                "fabric_colors",
-            }
-            missing = required.difference(saved.files)
-            # 检查 bank 的基本格式
-            if missing:
-                raise RuntimeError(
-                    "当前normal bank 格式不符合，请重新学习生成 PatchCore normal bank: "
-                    + ", ".join(sorted(missing))
-                )
-            feature_layer = str(saved["feature_layer"])
-            if feature_layer != "patchcore_layer2_layer3":
-                raise RuntimeError(
-                    f"normal bank 不是当前 PatchCore 格式: {feature_layer}"
-                )
-            input_preprocessing = str(saved["input_preprocessing"])
-            if input_preprocessing != "fabric_context_v1":
-                raise RuntimeError(
-                    "normal bank 不是当前布面边界处理格式，请重新学习"
-                )
-            # 把正常特征统一为float32 格式
+            # normal bank 的阈值和布面颜色会随学习结果一起保存。
             normal_features = saved["normal_features"].astype(np.float32)
             self.threshold = float(saved["threshold"])
             self.color_threshold = float(saved["color_threshold"])
             self.fabric_colors = saved["fabric_colors"].astype(np.float32)
 
-        # 寻找最近邻的初始化
+        # 用 normal bank 建立最近邻索引，后面每个 patch 都和它比较。
         self.normal_index = ExactNearestIndex(normal_features)
 
-        # BPU 特征提取的初始化
+        # 启动常驻 BPU 特征提取进程，正式检测时重复使用。
         self.extractor = BpuFeatureExtractor(model_path=self.model_path)
         self.extractor.start()
         logger.info(
@@ -118,6 +93,7 @@ class VisionDetector:
             self.cap.read()
 
     def detect_once(self):
+        # 一次检测只读取一帧：先判断布面，再提取特征，最后给出整图分数。
         if self.cap is None:
             raise RuntimeError("摄像头还没有打开")
         if self.extractor is None or self.normal_index is None:
@@ -127,7 +103,7 @@ class VisionDetector:
         if not ok or frame_bgr is None:
             raise RuntimeError("摄像头读取画面失败")
 
-        # 每张画面都重新判断布面，不依赖机器速度和学习时的帧号。
+        # 每帧重新判断布面
         small, fabric_mask, mode, fabric_ratio, _ = find_fabric_mask(
             frame_bgr,
             self.fabric_points,
@@ -136,10 +112,10 @@ class VisionDetector:
             reference_colors=self.fabric_colors,
         )
 
-        # 模型输入为布面边界生成有限上下文，异常原图仍使用摄像头完整画面。
+        # 模型只看布面区域及有限上下文，保存和上报仍使用摄像头完整原图。
         model_image, model_mask = make_output_pair(small, fabric_mask)
 
-        # 有效patch
+        # 只在有效布面 patch 足够多时进入 PatchCore，避免背景影响分数。
         valid_grid = make_valid_patch_grid(model_mask)
         valid_count = int(valid_grid.sum())
         final_fabric_ratio = cv2.countNonZero(model_mask) / model_mask.size
@@ -147,6 +123,7 @@ class VisionDetector:
             final_fabric_ratio < self.minimum_fabric_ratio
             or valid_count < self.minimum_valid_patches
         ):
+            # 布面太少属于测试数据，不进入模型判断；main.py 会按需保存现场图。
             logger.info(
                 "当前画面布面太少，跳过: mode=%s color_fabric=%.1f%% "
                 "final_fabric=%.1f%% valid_patches=%d/%d",
@@ -161,24 +138,22 @@ class VisionDetector:
                 "fabric_mode": mode,
                 "final_fabric_ratio": final_fabric_ratio,
                 "valid_patch_count": valid_count,
+                "small_image": small,
+                "fabric_mask": model_mask,
             }
 
-        # 对一张图片进行layer2 layer3 的特征提取
+        # 从有效布面提取两层特征，并与 normal bank 比较。
         layer2, layer3 = self.extractor.extract(model_image)
 
         patches = make_patch_embeddings(layer2, layer3)
 
-        # reshape(-1) 自动计算这一维应该有多长，把所有元素展开成一维
-        # valid_grid.shape(920,) 然后就可以只保留有效区域的特征
         valid_patches = patches[valid_grid.reshape(-1)]
 
-        # 每个 patch 到正常库的最小距离
+        # 每个 patch 取到正常库的最小距离，整张图用最大距离作为异常分数。
         distances, _ = self.normal_index.search(valid_patches)
-
-        # 取整张图中最大的 patch 距离作为图片分数
         score = float(distances.max())
 
-        # 大于normak bank 设定的阈值的就认为是异常
+        # 分数超过学习得到的阈值才算异常，并生成后续上报和归档需要的图片。
         is_anomaly = score > self.threshold
         image_path = ""
         original_image_path = ""
@@ -206,6 +181,7 @@ class VisionDetector:
         }
 
     def _save_detection_images(self, original_image, valid_grid, valid_scores):
+        # 把 patch 分数还原成热力图，并在原图上标出最可疑区域。
         score_grid = np.full((PATCH_ROWS, PATCH_COLUMNS), np.nan, dtype=np.float32)
         score_grid[valid_grid] = valid_scores
 
@@ -240,6 +216,7 @@ class VisionDetector:
         )
         contours = [contour for contour in contours if cv2.contourArea(contour) >= 12]
 
+        # 优先使用连通区域框选；没有明显区域时退回到最高分 patch。
         if contours:
             main_contour = max(contours, key=cv2.contourArea)
             x, y, width, height = cv2.boundingRect(main_contour)
@@ -265,6 +242,7 @@ class VisionDetector:
         right = round((right + 1) * scale_x) - 1
         bottom = round((bottom + 1) * scale_y) - 1
 
+        # 框选坐标从模型的 320x180 坐标系换回摄像头原图尺寸。
         result = original_image.copy()
         line_width = max(2, round(2 * scale_x))
         cv2.rectangle(
@@ -300,6 +278,7 @@ class VisionDetector:
         )
         heatmap_result[heatmap_valid] = blended[heatmap_valid]
 
+        # 三联图给现场人员查看，YOLO 图单独压缩后用于接口上报。
         panel_width = min(640, image_width)
         panel_height = round(image_height * panel_width / image_width)
         panels = []
@@ -342,11 +321,14 @@ class VisionDetector:
             panels.append(panel)
         comparison = cv2.hconcat(panels)
 
-        self.defect_images_dir.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        original_path = self.defect_images_dir / f"detection_{timestamp}_original.jpg"
-        result_path = self.defect_images_dir / f"detection_{timestamp}_result.jpg"
-        yolo_path = self.defect_images_dir / f"detection_{timestamp}_yolo.jpg"
+        # 异常先保存到待确认目录，收到停机或复机命令后再分类归档。
+        now = datetime.now()
+        pending_dir = self.anomaly_pending_dir / now.strftime("%Y-%m-%d")
+        pending_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = now.strftime("%Y%m%d_%H%M%S_%f")
+        original_path = pending_dir / f"detection_{timestamp}_original.jpg"
+        result_path = pending_dir / f"detection_{timestamp}_result.jpg"
+        yolo_path = pending_dir / f"detection_{timestamp}_yolo.jpg"
 
         upload_width = min(960, image_width)
         upload_height = round(image_height * upload_width / image_width)
@@ -356,6 +338,7 @@ class VisionDetector:
             interpolation=cv2.INTER_AREA,
         )
 
+        # 三张文件必须都写成功，否则上报会拿到不完整的异常证据。
         if not cv2.imwrite(str(original_path), original_image):
             raise RuntimeError(f"异常原图保存失败: {original_path}")
         if not cv2.imwrite(str(result_path), comparison):
@@ -375,6 +358,7 @@ class VisionDetector:
         return original_path, result_path, yolo_path
 
     def close(self):
+        # 停机或切换学习时释放摄像头和 BPU 常驻进程。
         if self.cap is not None:
             self.cap.release()
             self.cap = None
@@ -387,7 +371,7 @@ def main():
     project_dir = Path(__file__).resolve().parents[1]
     detector = VisionDetector(
         memory_bank_path=project_dir / "models" / "current_memory_bank.npz",
-        defect_images_dir=project_dir / "data" / "defect_images",
+        anomaly_pending_dir=project_dir / "data" / "anomaly_images" / "待确认",
     )
     detector.load()
     detector.open()

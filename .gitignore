@@ -8,7 +8,8 @@ rdk_server/data/
 local_device/data/
 
 # Runtime captures and generated data
-data/
+data/*
+!data/README.md
 camera/images/
 camera/result/
 tools/output/
@@ -16,7 +17,8 @@ tools/model/
 服务器.md
 
 # Model binaries and local artifacts
-models/
+models/*
+!models/README.md
 *.bin
 vision/hb_feature_extractor
 

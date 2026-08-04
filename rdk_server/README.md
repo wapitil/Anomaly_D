@@ -6,6 +6,19 @@ RDK Server 在设备本地运行，负责保存设备身份、接收测试缺陷
 生产环境由 `main.py` 在同一进程内启动 RDK Server，这样总服务器下发的停机、复机
 命令可以直接交给设备主流程。不要同时独立启动两个服务占用 `8001`。
 
+## 文件职责
+
+| 文件 | 用途 |
+| --- | --- |
+| `server.py` | FastAPI 本地接口、SQLite 状态、设备登记、总服务端上报和命令轮询 |
+| `client.py` | 视觉主流程调用的本地异常上报客户端 |
+| `paths.py` | 本地服务数据目录 |
+| `report_defect.py` | 使用示例图片模拟一次异常，供接口联调 |
+| `local_config.json` | 当前设备的总服务端地址、本地端口和数据路径 |
+| `local_config.example.json` | 配置模板 |
+
+异常时间使用带设备时区的 ISO 格式，例如 `2026-08-04T15:20:30+08:00`，避免总服务端把北京时间误当作 UTC。
+
 ## 设备身份
 
 RDK 从下面的位置读取硬件序列号：
@@ -38,8 +51,16 @@ rdk_server/data/logs/                测试工具日志
 ```
 
 视觉学习图片和异常图片不属于 RDK Server，分别保存在项目的
-`data/normal_images/` 和 `data/defect_images/`；检测使用的 normal bank 位于
+`data/normal_training_images/` 和 `data/anomaly_images/`；检测使用的 normal bank 位于
 `models/current_memory_bank.npz`。
+
+## 状态重点
+
+- 第一次异常会上报总服务端并锁定本地缺陷状态。
+- 锁定期间继续收到的异常只保存本地样本，不重复上报。
+- 总服务端下发 `stop` 时通知 `main.py` 停机并打开报警。
+- 下发 `clear_alarm` 或 `resume` 时通知 `main.py` 复机。
+- 重启后会把本地锁定状态和最近异常图片重新同步到总服务端。
 
 ## 推荐运行方式
 

@@ -1,5 +1,6 @@
 import logging
 import time
+from datetime import datetime
 from pathlib import Path
 from queue import Queue
 
@@ -7,15 +8,16 @@ from hardware.device import alarm_off, alarm_on, check_all_device
 from rdk_server.client import local_url_from_config, report_detection
 from rdk_server.server import local_device_is_stopped, start_local_server_in_background
 from vision.detect import DEFECT_NAME, VisionDetector
+from vision.image_archive import save_anomaly_images, save_low_fabric_images
 from vision.patchcore import build_normal_bank
 from vision.train import CAPTURE_INTERVAL, NormalSampleRecorder
 
 logger = logging.getLogger(__name__)
 PROJECT_DIR = Path(__file__).resolve().parent
 LOCAL_CONFIG_PATH = PROJECT_DIR / "rdk_server" / "local_config.json"
-NORMAL_IMAGES_DIR = PROJECT_DIR / "data" / "normal_images"
-LEARNING_IMAGES_DIR = PROJECT_DIR / "data" / "learning_images"
-DEFECT_IMAGES_DIR = PROJECT_DIR / "data" / "defect_images"
+NORMAL_IMAGES_DIR = PROJECT_DIR / "data" / "normal_training_images"
+LEARNING_IMAGES_DIR = PROJECT_DIR / "data" / "learning_inspection_images"
+ANOMALY_ARCHIVE_DIR = PROJECT_DIR / "data" / "anomaly_images"
 MEMORY_BANK_PATH = PROJECT_DIR / "models" / "current_memory_bank.npz"
 
 
@@ -36,7 +38,7 @@ def start_detector_if_ready():
 
     detector = VisionDetector(
         memory_bank_path=MEMORY_BANK_PATH,
-        defect_images_dir=DEFECT_IMAGES_DIR,
+        anomaly_pending_dir=ANOMALY_ARCHIVE_DIR / "待确认",
     )
     detector.load()
     detector.open()
@@ -64,15 +66,19 @@ def archive_current_bank():
 def run_detection_cycle(detector, local_url):
     """检测一帧画面；正常帧只记录日志，异常帧保存框选结果并上报。"""
     if detector is None:
-        return "skipped"
+        return {"status": "skipped"}
 
     result = detector.detect_once()
     if result["status"] == "skipped":
+        # ! 测试保存功能，不需要时可直接注释下一行。
+        save_low_fabric_images(result, ANOMALY_ARCHIVE_DIR)
         logger.info(
             "当前画面有效布面不足，跳过异常检测: mode=%s",
             result["fabric_mode"],
         )
     elif result["status"] == "anomaly":
+        # 检测时间带上设备时区，总服务端可以直接还原正确的北京时间。
+        result["detected_at"] = datetime.now().astimezone()
         logger.warning(
             "PatchCore 检测到异常: score=%.6f threshold=%.6f valid_patches=%d",
             result["score"],
@@ -83,6 +89,7 @@ def run_detection_cycle(detector, local_url):
             DEFECT_NAME,
             local_url=local_url,
             image_path=result["image_path"],
+            detected_at=result["detected_at"].isoformat(timespec="seconds"),
         )
     else:
         logger.info(
@@ -91,7 +98,7 @@ def run_detection_cycle(detector, local_url):
             result["threshold"],
             result["valid_patch_count"],
         )
-    return result["status"]
+    return result
 
 
 def main():
@@ -102,6 +109,7 @@ def main():
     learning_active = False
     detection_trip_active = False
     detection_paused = False
+    pending_anomaly = None
     next_learning_time = 0.0
     next_detection_time = 0.0
 
@@ -148,10 +156,11 @@ def main():
                 and not machine_stopped
             )
             if can_detect and now >= next_detection_time:
-                status = run_detection_cycle(detector, local_url)
+                result = run_detection_cycle(detector, local_url)
 
                 # 第一次缺陷异常上报后暂停本趟，不再继续取图检测。
-                if status == "anomaly":
+                if result["status"] == "anomaly":
+                    pending_anomaly = result
                     detection_paused = True
                     logger.warning("本趟检测已暂停，等待停机或复机命令")
 
@@ -165,6 +174,10 @@ def main():
         event = event_queue.get()
 
         if event == "停机":
+            if pending_anomaly is not None:
+                # 异常图片归档功能，不需要时可直接注释下一行。
+                save_anomaly_images(pending_anomaly, ANOMALY_ARCHIVE_DIR, "停机")
+                pending_anomaly = None
             if not machine_stopped:
                 logger.warning("收到停机命令，停止检测并打开报警")
                 if learning_active:
@@ -178,6 +191,10 @@ def main():
             continue
 
         if event == "复机":
+            if pending_anomaly is not None:
+                # 异常图片归档功能，不需要时可直接注释下一行。
+                save_anomaly_images(pending_anomaly, ANOMALY_ARCHIVE_DIR, "误报")
+                pending_anomaly = None
             alarm_off()
             if machine_stopped:
                 logger.info("收到复机命令，关闭报警并恢复检测")

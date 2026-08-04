@@ -12,12 +12,20 @@ def local_url_from_config(config_file):
     return f"http://127.0.0.1:{config['port']}"
 
 
-def report_detection(defect_name, local_url, image_path="", defects=None, timeout=20):
+def report_detection(
+    defect_name,
+    local_url,
+    image_path="",
+    defects=None,
+    timeout=20,
+    detected_at="",
+):
     "把检测结果上报给本地端服务"
     payload = {
         "defect_name": defect_name,
         "image_path": image_path,
         "defects": defects or [],
+        "detected_at": detected_at,
     }
     url = local_url.rstrip("/") + "/api/local/detections"
 

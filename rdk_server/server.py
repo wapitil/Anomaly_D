@@ -338,6 +338,8 @@ def handle_running_detection():
 
 def handle_defect_detection(event):
     defect_name = event.get("defect_name") or ""
+    # 正式检测使用 main.py 记录的异常发生时间，手工测试才使用当前时间。
+    defect_at = event.get("detected_at") or now_text()
     with open_database() as conn:
         state = get_local_state(conn)
         if state["defect_locked"]:
@@ -359,13 +361,13 @@ def handle_defect_detection(event):
                 "device_code": config["device_code"],
                 "status": "defect",
                 "defect_name": defect_name,
-                "defect_at": now_text(),
+                "defect_at": defect_at,
             },
             event,
         )
     )
     with open_database() as conn:
-        set_defect(conn, defect_name)
+        set_defect(conn, defect_name, defect_at)
         mark_latest_defect_sample_reported(conn, defect_name)
 
     return {
@@ -525,8 +527,7 @@ def set_running(conn):
     )
 
 
-def set_defect(conn, defect_name):
-    current_time = now_text()
+def set_defect(conn, defect_name, defect_at):
     conn.execute(
         """
         update local_device_state
@@ -542,9 +543,9 @@ def set_defect(conn, defect_name):
         (
             "defect",
             defect_name,
-            current_time,
-            current_time,
-            current_time,
+            defect_at,
+            defect_at,
+            defect_at,
             config["device_code"],
         ),
     )
@@ -710,7 +711,8 @@ def request_json(method, url, payload=None, use_device_token=False, timeout=20):
 
 
 def now_text():
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    # 带时区的 ISO 时间可以直接传给总服务端，不会被误认为 UTC。
+    return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def database_path():

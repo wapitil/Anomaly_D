@@ -213,8 +213,7 @@ def straighten_edge(mask, fabric_points, safety_margin=0):
 
     # 把拟合线平移到布面最内侧，避免直线重新包含锯齿外的背景。
     edge_sides = (
-        (edge_points[:, 0] - x0) * normal_x
-        + (edge_points[:, 1] - y0) * normal_y
+        (edge_points[:, 0] - x0) * normal_x + (edge_points[:, 1] - y0) * normal_y
     ) * keep_sign
     inward_offset = float(np.max(edge_sides)) + safety_margin
 
@@ -261,16 +260,16 @@ def find_fabric_mask(
     直接在 320*180 的图像上进行分割
 
     """
-    # 等比例缩小图片
+    # :等比例缩小图片
     small = cv2.resize(image, detection_size, interpolation=cv2.INTER_AREA)
 
-    # 转换采样点的坐标
+    # :转换采样点的坐标
     small_points = scale_fabric_points(image.shape, fabric_points, detection_size)
 
-    # 使用LAB色彩空间做颜色分割
+    # :使用LAB色彩空间做颜色分割
     lab_image = cv2.cvtColor(small, cv2.COLOR_BGR2LAB)
 
-    # 选取采样点附近的小区域作为标准布面颜色
+    # :选取采样点附近的小区域作为标准布面颜色
     if reference_colors is None:
         active_points, sample_colors = select_consistent_samples(
             lab_image,
@@ -294,21 +293,21 @@ def find_fabric_mask(
         active_points = [small_points[index] for index in selected]
         sample_colors = current_colors[selected]
 
-    # 使用平方距离直接和color_threshold的平方做比较
+    # :使用平方距离直接和color_threshold的平方做比较
     mask = make_color_mask(lab_image, sample_colors, color_threshold)
 
-    # 这里进行一些形态学的简单处理
+    # :这里进行一些形态学的简单处理
     mask = clean_mask(mask)
 
-    # 只保留与取样点在同一区域的mask=255的区域
+    # :只保留与取样点在同一区域的mask=255的区域
     mask, active_points = keep_fabric_area(mask, active_points)
 
-    # 比较保留区域和整体像素的比例
+    # :比较保留区域和整体像素的比例
     fabric_ratio, border_ratio = measure_fabric(mask)
     if fabric_ratio >= 0.99 and border_ratio >= 0.99:
         return small, None, "全布", fabric_ratio, border_ratio
 
-    # 把 杂乱的 mask 转换成直线分割的mask
+    # :把 杂乱的 mask 转换成直线分割的mask
     line_points = active_points
     if not line_points:
         yy, xx = np.where(mask > 0)
@@ -353,8 +352,7 @@ def fit_mask_edge(mask):
     normal_x = -vy
     normal_y = vx
     residuals = np.abs(
-        (internal[:, 0] - x0) * normal_x
-        + (internal[:, 1] - y0) * normal_y
+        (internal[:, 0] - x0) * normal_x + (internal[:, 1] - y0) * normal_y
     )
     if np.percentile(residuals, 90) > 3.0:
         return None
