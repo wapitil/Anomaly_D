@@ -48,16 +48,27 @@ os.makedirs(VIDEO_DIR, exist_ok=True)
 
 app = Flask(__name__, template_folder=os.path.join(TOOLS_DIR, "templates"))
 
-REC_FPS = 25  # 向 V4L2 请求的采集帧率；文件时长按驱动时间戳走，不靠它
-REC_SIZE = (1920, 1080)  # 录制分辨率
+# 采集档位不写死：开流前问相机支持哪些 MJPG 档位，取 1080p 下的最高可用档。
+# 硬写 1920x1080@25 时，一台只声明 30fps 的相机会被逼着凑一个不存在的档位，
+# 结果是协商反复、帧间隔抖、录出来的文件时长也跟着歪。
 PREVIEW_SIZE = (1280, 720)
 PREVIEW_FPS = 15  # 预览推流帧率
+
+
+def pick_mode(path):
+    """相机自适应档位；读不到档位表时退回兜底值，不让功能直接不可用。"""
+    try:
+        return camera_doctor.pick_mode(path) or camera_doctor.FALLBACK_MODE
+    except Exception:  # noqa: BLE001 - 设备探测失败只能是"用兜底值继续"
+        log.exception("探测相机档位失败，使用兜底档位: %s", path)
+        return camera_doctor.FALLBACK_MODE
 
 
 class Camera:
     def __init__(self):
         self.cap = None
         self.path = None
+        self.mode = None
         self.running = False
         self.lock = threading.Lock()
         self.frame = None
@@ -94,14 +105,16 @@ class Camera:
         if self.path == path and self.cap and self.cap.isOpened():
             return True
         self.close()
+        mode = pick_mode(path)
         cap = cv2.VideoCapture(path, cv2.CAP_V4L2)
         if not cap.isOpened():
             log.error("打不开设备: %s", path)
             return False
+        w, h = mode["size"]
         cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
-        cap.set(cv2.CAP_PROP_FPS, REC_FPS)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, w)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, h)
+        cap.set(cv2.CAP_PROP_FPS, max(1, int(round(mode["fps"]))))
         try:
             # 格式协商后设置，避免打开设备时 ISP 重置控制项。
             self.reset_and_init_hw(path)
@@ -109,9 +122,15 @@ class Camera:
             log.exception("初始化相机参数失败: %s", path)
             cap.release()
             return False
-        log.info("设备已就绪（持续自动曝光）: %s", path)
+        log.info(
+            "设备已就绪（MJPG %s @ %gfps，%s）: %s",
+            mode["size_text"],
+            mode["fps"],
+            "相机声明" if mode.get("source") == "v4l2" else "兜底档位",
+            path,
+        )
 
-        self.cap, self.path, self.running = cap, path, True
+        self.cap, self.path, self.mode, self.running = cap, path, mode, True
         self._loop_thread = threading.Thread(target=self._loop, daemon=True)
         self._loop_thread.start()
         return True
@@ -123,6 +142,7 @@ class Camera:
         if self.cap:
             self.cap.release()
         self.cap = self.path = self.frame = self.jpeg_buf = None
+        self.mode = None
         log.info("相机已安全释放")
 
     # ---------------- 抓帧与录制核心循环 ----------------
@@ -136,8 +156,15 @@ class Camera:
             with self.lock:
                 self.frame = frame
                 self.seq += 1
-                # 预先做预览分辨率的压缩缓存，减轻 HTTP 路由压力
-                preview_frame = cv2.resize(frame, PREVIEW_SIZE)
+                # 预先做预览分辨率的压缩缓存，减轻 HTTP 路由压力。
+                # 相机档位比预览还小时不放大：放大只是白花 CPU，画质还不会变好。
+                fh, fw = frame.shape[:2]
+                scale = min(PREVIEW_SIZE[0] / fw, PREVIEW_SIZE[1] / fh, 1.0)
+                preview_frame = (
+                    frame
+                    if scale >= 1.0
+                    else cv2.resize(frame, (int(fw * scale), int(fh * scale)))
+                )
                 ok_enc, buf = cv2.imencode(
                     ".jpg", preview_frame, [cv2.IMWRITE_JPEG_QUALITY, 80]
                 )
@@ -250,10 +277,14 @@ def iface_label(ifname):
 # ---------------- 路由 ----------------
 @app.route("/")
 def index():
-    # 规格文字从常量拼出来，不要在模板里写死（那里以前写的是 30p）
-    spec = f"MJPG {REC_SIZE[0]}×{REC_SIZE[1]} {REC_FPS}p"
+    # 规格文案不写死帧率：每台相机支持的档位不同，开流时才知道用哪一档
+    spec = "MJPG 自适应档位"
     return render_template(
-        "index.html", devices=scan_devices(), config=load_cfg(), spec=spec
+        "index.html",
+        devices=scan_devices(),
+        config=load_cfg(),
+        spec=spec,
+        video_dir=VIDEO_DIR,
     )
 
 
@@ -303,15 +334,19 @@ def pair_save():
 @app.route("/api/stream/start", methods=["POST"])
 def stream_start():
     d = request.form.get("direction") or "front"
-    p = cam_path(d)
+    # 优先用页面当前选中的设备；没传才回退到保存过的配对配置。
+    p = request.form.get("path") or cam_path(d)
     if not p:
         return jsonify(
-            {"status": "error", "msg": f"尚未配置{'前' if d == 'front' else '后'}相机"}
+            {
+                "status": "error",
+                "msg": f"尚未配置{'前' if d == 'front' else '后'}相机（先选设备，或抓拍后点保存配对）",
+            }
         )
 
     if cam.open(p):
         return jsonify({"status": "success", "msg": "实时流已连接（自动曝光）"})
-    return jsonify({"status": "error", "msg": "打开设备失败"})
+    return jsonify({"status": "error", "msg": f"打开设备失败: {p}"})
 
 
 @app.route("/api/stream/stop", methods=["POST"])
@@ -342,55 +377,73 @@ def video_feed():
     return Response(gen(), mimetype="multipart/x-mixed-replace; boundary=frame")
 
 
-def _reapply_controls(path):
-    """ffmpeg 开流会重置控制项，等它协商完再把自动曝光那套参数补一次。"""
-    time.sleep(1.0)
-    try:
-        cam.reset_and_init_hw(path)
-    except (RuntimeError, subprocess.SubprocessError, OSError):
-        log.warning("录制中补设相机参数失败，画面参数可能与预览不一致")
-
-
 @app.route("/api/record/start", methods=["POST"])
 def record_start():
     d = request.form.get("direction") or "front"
-    p = cam_path(d)
+    # 同预览：用当前选中的设备，配置只作为回退。
+    p = request.form.get("path") or cam_path(d)
     if not p:
-        return jsonify({"status": "error", "msg": "尚未配置该相机"})
+        return jsonify({"status": "error", "msg": "尚未配置该相机（先选设备，或抓拍后点保存配对）"})
 
     # ffmpeg 要独占设备，先放掉 Python 侧那个句柄（顺带停掉预览）
     cam.close()
+    mode = pick_mode(p)
+
+    # 相机参数必须在 ffmpeg 接手之前写完。流跑起来以后再 v4l2-ctl -c 改控制项，
+    # UVC 驱动会重置视频流，ffmpeg 已排队的 buffer 全部失效，报的就是
+    # ioctl(VIDIOC_QBUF): Bad file descriptor —— 录制直接废掉。
+    try:
+        cam.reset_and_init_hw(p)
+    except (RuntimeError, subprocess.SubprocessError, OSError):
+        log.warning("录制前写相机参数失败，按设备当前值录制: %s", p)
 
     name = f"{d}_{datetime.now():%Y%m%d_%H%M%S}.avi"
-    ok, msg = rec.start(p, os.path.join(VIDEO_DIR, name), REC_SIZE, REC_FPS)
+    ok, msg = rec.start(p, os.path.join(VIDEO_DIR, name), mode["size"], mode["fps"])
     if not ok:
         return jsonify({"status": "error", "msg": msg})
 
-    threading.Thread(target=_reapply_controls, args=(p,), daemon=True).start()
-    log.info(f"直采录制开始 -> {name}")
+    log.info(
+        "直采录制开始 -> %s（MJPG %s @ %gfps）", name, mode["size_text"], mode["fps"]
+    )
     return jsonify({"status": "success", "msg": f"开始录制 {name}", "filename": name})
 
 
 @app.route("/api/record/stop", methods=["POST"])
 def record_stop():
     ok, info = rec.stop()
-    if not ok:
-        return jsonify({"status": "error", "msg": info})
-
     name = os.path.basename(rec.path or "")
+    path = os.path.join(VIDEO_DIR, name) if name else ""
+
+    if not ok:
+        # 出错也要把文件位置报出来：多半还剩半截能打开的文件，别让人找不到
+        return jsonify({"status": "error", "msg": f"{info}（文件：{path}）"})
+
     cam.remux(name)
-    log.info(f"录制结束 {name}: {info}s")
-    return jsonify({"status": "success", "msg": f"录制结束，用时 {info} 秒"})
+    final = os.path.join(VIDEO_DIR, name[:-4] + ".mp4") if name.endswith(".avi") else path
+    if not os.path.exists(final):
+        final = path
+    log.info(f"录制结束 {name}: {info}s -> {final}")
+    return jsonify(
+        {
+            "status": "success",
+            "msg": f"录制结束，用时 {info} 秒，已保存 {final}",
+            "path": final,
+        }
+    )
 
 
 @app.route("/api/doctor", methods=["POST"])
 def doctor():
     """相机体检。检测自己开关设备，所以先放掉预览那个句柄。"""
     d = request.form.get("direction") or "front"
-    p = cam_path(d)
+    # 同预览/录制：优先用页面当前选中的设备。
+    p = request.form.get("path") or cam_path(d)
     if not p:
         return jsonify(
-            {"status": "error", "msg": f"尚未配置{'前' if d == 'front' else '后'}相机"}
+            {
+                "status": "error",
+                "msg": f"尚未配置{'前' if d == 'front' else '后'}相机（先选设备，或抓拍后点保存配对）",
+            }
         )
     if rec.running:  # 录制由 ffmpeg 独占设备，插进来只会测出一堆打不开
         return jsonify({"status": "error", "msg": "录制中不能体检，先停录制"})
@@ -410,7 +463,7 @@ if __name__ == "__main__":
 
     log.info(
         f"相机调试台启动 {args.host}:{args.port} | "
-        f"MJPG {REC_SIZE[0]}x{REC_SIZE[1]} @ {REC_FPS}fps"
+        "MJPG 自适应档位（开流时按相机声明的最高可用档）"
     )
     log.info(f"配置文件: {CONFIG_FILE}")
     log.info(f"录制目录: {VIDEO_DIR}")

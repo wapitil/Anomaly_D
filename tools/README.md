@@ -34,6 +34,13 @@ data/camera_tool/camera_config.json   前/后相机配对的设备节点
 data/camera_tool/videos/*.mp4         录制视频（先写 .avi，结束后自动转封装）
 ```
 
+采集分辨率/帧率不写死：开流前用 `v4l2-ctl --list-formats-ext` 问相机支持哪些 MJPG 档位，
+优先 1920x1080，取该分辨率声明的最高帧率（上限 30）。现场要压一档就设环境变量：
+
+```bash
+CAMERA_FPS=15 python3 tools/app.py
+```
+
 依赖系统命令 `v4l2-ctl` 和 `ffmpeg`。**预览、录制、体检都会独占摄像头**，与生产 `main.py`、`camera/01_app.py`、`run_tools.py` 里的拍照功能不能同时运行。
 
 注意：`camera_doctor.DEFAULT_CONTROLS` 是随代码一起移植过来的 AGV 相机参数（brightness/contrast/saturation/gamma 等），打开相机时会写进设备，体检结束也会按这一套恢复。如果布面检测对亮度色彩敏感，先确认这套值适合本现场，或改成自己的基线。

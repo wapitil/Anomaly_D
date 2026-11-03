@@ -355,6 +355,7 @@
   .logbody .t { flex: none; color: #464d56; font-variant-numeric: tabular-nums; }
   .logbody .ok { color: var(--live); }
   .logbody .err { color: #ff7a72; }
+  .logbody .warn { color: #e3b341; }
 
   /* ---------- 体检 ---------- */
   .report { padding: 10px 13px 12px; }
@@ -466,7 +467,8 @@
   </div>
 
   <div class="footer">
-    <p>两路设备各自记住，切走再切回不丢。预览和录制按已保存的配对打开设备，换了设备记得点保存。</p>
+    <p>两路设备各自记住，切走再切回不丢。抓拍/预览/录制都走当前选中的设备，保存配对只决定刷新页面后还记不记得。</p>
+    <p>录制文件保存在 <code>{{ video_dir }}</code>，停止后自动转封装成 mp4</p>
     <button class="save" onclick="savePair()">保存配对</button>
   </div>
 
@@ -501,6 +503,8 @@ const state = {
   t0: 0,
   timer: null
 };
+// 页面加载时的已保存配对（来自配置文件），用于提示"选了但没保存"
+state.saved = { ...state.dev };
 
 const el = id => document.getElementById(id);
 
@@ -637,6 +641,9 @@ async function capture() {
       showImage(r.image_data);
       setBadge("抓拍成功", "live");
       log("抓拍成功：" + path, "ok");
+      if (state.dev[state.ch] !== state.saved[state.ch]) {
+        log("提示：该设备尚未保存配对，点\u201c保存配对\u201d后刷新页面仍会记住", "warn");
+      }
     } else {
       log("抓拍失败：" + r.msg, "err");
     }
@@ -650,6 +657,7 @@ async function savePair() {
   if (!front && !rear) { log("两路都没选设备，无需保存", "err"); return; }
   try {
     const r = await postJson("/api/pair/save", { front, rear });
+    if (r.status === "success") state.saved = { ...state.dev };
     log(r.msg || r.status, r.status === "success" ? "ok" : "err");
   } catch (e) {
     log("保存请求异常：" + e, "err");
@@ -671,7 +679,7 @@ async function toggleStream() {
 
   if (!state.dev[state.ch]) { log("先选设备", "err"); return; }
 
-  const r = await postForm("/api/stream/start", { direction: state.ch });
+  const r = await postForm("/api/stream/start", { direction: state.ch, path: state.dev[state.ch] });
   if (r.status !== "success") { log("预览失败：" + r.msg, "err"); return; }
 
   state.streaming = true;
@@ -698,7 +706,7 @@ async function toggleRec() {
 
   if (!state.dev[state.ch]) { log("先选设备", "err"); return; }
 
-  const r = await postForm("/api/record/start", { direction: state.ch });
+  const r = await postForm("/api/record/start", { direction: state.ch, path: state.dev[state.ch] });
   if (r.status !== "success") { log("录制失败：" + r.msg, "err"); return; }
 
   state.recording = true;
@@ -762,7 +770,7 @@ async function runDoctor() {
   log("开始相机体检：" + CH_NAME[state.ch]);
 
   try {
-    const r = await postForm("/api/doctor", { direction: state.ch });
+    const r = await postForm("/api/doctor", { direction: state.ch, path: state.dev[state.ch] });
     if (r.status !== "success") {
       box.innerHTML = "";
       log("体检失败：" + r.msg, "err");

@@ -25,6 +25,7 @@ vision/hb_feature_extractor
 # Tool caches
 .pytest_cache/
 .ruff_cache/
+.workbuddy/
 
 *.png
 *.jpg

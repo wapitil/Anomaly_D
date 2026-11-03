@@ -40,18 +40,29 @@ DEFAULT_CONTROLS = {
     "auto_exposure": 3,  # 自动曝光，适应前后相机不同光照
 }
 
-# 目标帧率定 25：1080p MJPG 在 USB2 上实测只能到 26 左右，要 30 没意义，
-# 而 25 是相机支持的整数档，驱动能给出精确的时间戳。
-TARGET_FPS = 25.0
-FPS_OK = 24.0  # 到这个数算达标，给抖动留余量
-FPS_WARN = 20.0  # 低于这个数基本不可用
+# 工作档位不写死，从相机自己声明的 MJPG 档位里选（见 pick_mode）：
+# 换一台只支持 1080p@15 的相机，15fps 就是它的正常值，不该判成"掉帧"。
+# 判定阈值按档位比例缩放，所以常数里只留规则，不留具体的 fps。
+PREFER_SIZE = (1920, 1080)  # 首选分辨率
+FPS_CEIL = 30.0  # 请求上限：再高 USB2 送不动，多要只会掉帧
+FPS_OK_RATIO = 0.90  # 实测达到档位 90% 算正常
+FPS_WARN_RATIO = 0.75  # 低于档位 75% 基本不可用
+# 读不到档位表（没有 v4l2-ctl / 设备不报能力）时的兜底档位
+FALLBACK_MODE = {
+    "size": PREFER_SIZE,
+    "size_text": "1920x1080",
+    "fps": 25.0,
+    "declared": [25.0],
+    "over_ceiling": False,
+    "source": "fallback",
+}
 SAMPLE_SEC = 3.0  # 裸读采样时长
 LOCKED_SEC = 2.0  # 锁曝光对照采样时长
 SOLO_SEC = 1.5  # 后路单独跑基线
 CONC_SEC = 2.0  # 双相机并发采样时长
 REC_SEC = 3.0  # 录制时间轴核对时长
 COST_ROUNDS = 8  # 单帧处理耗时测几轮
-LOCKED_EXPOSURE = 166  # 16.6ms，远短于 25fps 的 40ms 帧周期，够做对照
+EXPOSURE_LOCK_RATIO = 0.4  # 对照曝光取帧周期的 40%，任何档位都短于帧周期
 
 
 # ---------------- 底层小工具 ----------------
@@ -111,16 +122,23 @@ def _safe(key, name, thunk):
         return _chk(key, name, "bad", [f"检测异常: {e!r}"])
 
 
-def open_cap(dev, fps=TARGET_FPS):
-    """按 app.py 的同一套参数开流：MJPG 1080p + 指定帧率。"""
+def open_cap(dev, mode=None):
+    """按选定档位开流：MJPG + 该档位分辨率 + 该档位帧率。
+
+    mode 为 None 时自己去问相机（pick_mode），所以外部调用不需要关心
+    这台相机到底支持 30fps 还是只有 15fps。
+    """
+    if mode is None:
+        mode = pick_mode(dev) or FALLBACK_MODE
+    w, h = mode["size"]
     cap = cv2.VideoCapture(dev, cv2.CAP_V4L2)
     if not cap.isOpened():
         cap.release()
         return None
     cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
-    cap.set(cv2.CAP_PROP_FPS, int(fps))
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, w)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, h)
+    cap.set(cv2.CAP_PROP_FPS, max(1, int(round(mode["fps"]))))
     return cap
 
 
@@ -237,8 +255,83 @@ def parse_formats(text):
     return out
 
 
-def check_formats(dev):
-    table = parse_formats(_v4l2(dev, "--list-formats-ext"))
+def fps_ceiling():
+    """请求帧率上限。默认 FPS_CEIL，现场可用环境变量 CAMERA_FPS 临时压一档。"""
+    try:
+        v = float(os.environ.get("CAMERA_FPS", "").strip())
+        return v if v > 0 else FPS_CEIL
+    except ValueError:
+        return FPS_CEIL
+
+
+def pick_mode(dev=None, table=None):
+    """从相机声明的 MJPG 档位里挑一套工作参数，而不是把 1920x1080@25 写死。
+
+    规则：分辨率优先 1920x1080，没有就取 1920 宽以内面积最大的；
+    帧率取该分辨率声明的最高值，但不超过上限（默认 30，可用 CAMERA_FPS 覆盖）
+    —— 请求值一定要落在相机声明过的档位上，否则驱动只能自己凑，
+    时间戳和文件时长都会跟着歪。
+
+    返回 {"size": (w, h), "size_text": "WxH", "fps": 请求帧率,
+          "declared": [该分辨率下声明的所有帧率],
+          "over_ceiling": 是否连最低档都超过上限, "source": "v4l2"｜"fallback"}。
+    设备没有 MJPG 档位时返回 None，由调用方决定退回什么。
+    """
+    if table is None:
+        if not dev:
+            return None
+        table = parse_formats(_v4l2(dev, "--list-formats-ext"))
+    sizes = table.get("MJPG") or {}
+    if not sizes:
+        return None
+
+    def area(sz):
+        w, h = sz.split("x")
+        return int(w) * int(h)
+
+    want = f"{PREFER_SIZE[0]}x{PREFER_SIZE[1]}"
+    if want in sizes:
+        size = want
+    else:
+        # 相机不报 1080p：退到 1920 宽以内最大的，总比硬要一个不存在的档位强
+        fitting = [s for s in sizes if int(s.split("x")[0]) <= PREFER_SIZE[0]]
+        size = max(fitting or list(sizes), key=area)
+
+    declared = sorted(f for f in sizes[size] if f > 0)
+    ceil = fps_ceiling()
+    # 声明里超过上限的档位不要（带宽送不动），全都超就取最小的那档
+    usable = [f for f in declared if f <= ceil]
+    over = not usable and bool(declared)
+    fps = max(usable) if usable else (declared[0] if declared else 25.0)
+    return {
+        "size": tuple(int(x) for x in size.split("x")),
+        "size_text": size,
+        "fps": fps,
+        "declared": declared,
+        "over_ceiling": over,
+        "source": "v4l2",
+    }
+
+
+def fps_level(fps, mode):
+    """按档位比例判帧率，不再用固定的 24/20fps 卡。"""
+    target = mode["fps"] or 25.0
+    if fps >= target * FPS_OK_RATIO:
+        return "ok"
+    if fps >= target * FPS_WARN_RATIO:
+        return "warn"
+    return "bad"
+
+
+def exposure_lock_value(mode):
+    """对照用的手动曝光值（单位 100µs）：取帧周期的 40%。"""
+    period_us = 1_000_000 / mode["fps"] if mode["fps"] else 40000
+    return max(10, int(period_us * EXPOSURE_LOCK_RATIO / 100))
+
+
+def check_formats(dev, table=None, mode=None):
+    if table is None:
+        table = parse_formats(_v4l2(dev, "--list-formats-ext"))
     if not table:
         return _chk(
             "fmt", "能力档位", "warn", ["读不到格式档位表，v4l2-ctl 是否可用？"]
@@ -257,24 +350,31 @@ def check_formats(dev):
     for sz, fps in sorted(sizes.items()):
         lines.append(f"MJPG {sz}: " + "、".join(f"{f:g}" for f in sorted(fps)) + " fps")
 
-    got = sizes.get("1920x1080")
-    if not got:
-        onesi = [sz for sz in sizes if sz.startswith("1920x")]
-        level = "bad"
-        lines.append(f"1920x1080 不在档位表里，1920 宽只有: {onesi or '无'}")
-    elif any(abs(f - TARGET_FPS) < 1 for f in got):
-        level = "ok"
+    if mode and mode.get("source") == "v4l2":
+        lines.append(
+            f"选定工作档位: MJPG {mode['size_text']} @ {mode['fps']:g}fps"
+            f"（相机声明 {len(mode['declared'])} 档，按最高可用档自适应）"
+        )
+        if mode.get("over_ceiling"):
+            lines.append(
+                f"↑ 这档最低也有 {mode['fps']:g}fps，超过请求上限 "
+                f"{fps_ceiling():g}，USB2 可能跟不上；可用 CAMERA_FPS 再压一档试"
+            )
+        level = "ok" if mode["size"] == PREFER_SIZE else "warn"
+        if level == "warn":
+            lines.append(
+                f"↑ 相机没有 {PREFER_SIZE[0]}x{PREFER_SIZE[1]}，退到 {mode['size_text']}，"
+                "画面会比预期小"
+            )
     else:
         level = "warn"
-        lines.append(
-            f"↑ 硬件最高 {max(got):g}fps，到不了 {TARGET_FPS:g}，软件再怎么改也没用"
-        )
+        lines.append("↑ 没读到可用 MJPG 档位，按兜底 1920x1080@25 试")
 
     return _chk("fmt", "能力档位", level, lines)
 
 
 # ---------------- 3. 格式协商回读 ----------------
-def check_negotiation(dev, cap):
+def check_negotiation(dev, cap, mode):
     """set 完必须读回来：设备到底接受了什么，只能问它自己。"""
     w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -283,16 +383,16 @@ def check_negotiation(dev, cap):
 
     lines = [f"实际生效: {w}x{h} {code} @ {fps:g}fps"]
     problems = []
-    if (w, h) != (1920, 1080):
+    if (w, h) != tuple(mode["size"]):
         problems.append(f"分辨率被降为 {w}x{h}")
     if code != "MJPG":
         problems.append(f"格式不是 MJPG（{code}）")
-    if fps < TARGET_FPS - 1:
-        problems.append(f"帧率协商到 {fps:g}，不是 {TARGET_FPS:g}")
+    if fps < mode["fps"] - 1:
+        problems.append(f"帧率协商到 {fps:g}，不是 {mode['fps']:g}")
 
     if problems:
         lines.append(
-            f"请求 1920x1080 MJPG {TARGET_FPS:g}fps，但 " + "；".join(problems)
+            f"请求 MJPG {mode['size_text']} {mode['fps']:g}fps，但 " + "；".join(problems)
         )
         level = "bad"
     else:
@@ -304,24 +404,31 @@ def check_negotiation(dev, cap):
 
 
 # ---------------- 4. 裸读帧率 ----------------
-def check_fps_raw(s):
+def check_fps_raw(s, mode):
     if not s["frames"]:
         return _chk("fps", "裸读帧率", "bad", ["读不到任何帧"])
 
-    level = "ok" if s["fps"] >= FPS_OK else ("warn" if s["fps"] >= FPS_WARN else "bad")
+    level = fps_level(s["fps"], mode)
     lines = [
-        f"{s['frames']} 帧 / {s['dur']:.2f}s → {s['fps']:.1f} fps",
+        f"{s['frames']} 帧 / {s['dur']:.2f}s → {s['fps']:.1f} fps"
+        f"（档位 {mode['fps']:g}fps，达标线 {mode['fps'] * FPS_OK_RATIO:.1f}）",
         "帧间隔 中位 {:.1f} / p95 {:.1f} / 最大 {:.1f} ms".format(
             s["dt_med_ms"], s["dt_p95_ms"], s["dt_max_ms"]
         ),
         f"停顿（间隔 > 1.5×中位）{s['stalls']} 次，读失败 {s['fails']} 次",
     ]
+    if level != "ok":
+        lines.append(
+            f"↑ 相机声明这档能跑 {mode['fps']:g}fps，实测只有 {s['fps']:.1f}，"
+            "按最低声明档录或降低分辨率"
+        )
     return _chk("fps", "裸读帧率", level, lines, fps_raw=s["fps"])
 
 
 # ---------------- 5. 曝光对照 ----------------
-def check_exposure(dev, auto, exp, base, locked):
-    """自动曝光下的帧率 vs 锁 16.6ms 后的帧率，差值就是曝光拖累的量。"""
+def check_exposure(dev, auto, exp, base, locked, mode):
+    """自动曝光下的帧率 vs 锁短曝光的帧率，差值就是曝光拖累的量。"""
+    lock_us = exposure_lock_value(mode) * 100  # 微秒
     lines = [f"auto_exposure={auto}，exposure_time_absolute={exp}（单位 100µs）"]
     # 自动曝光下这个控制量是上次生效值或残留值，跟当下出帧率可以完全矛盾
     # （比如报 204ms 却还在出 25fps），所以只在手动曝光时才拿它做硬判断。
@@ -329,12 +436,12 @@ def check_exposure(dev, auto, exp, base, locked):
     if exp is None:
         lines.append("读不到曝光时长")
     elif manual:
-        need = 1_000_000 / TARGET_FPS  # 目标帧率允许的最长曝光，微秒
+        need = 1_000_000 / mode["fps"]  # 档位允许的最长曝光，微秒
         lines.append(
-            f"手动曝光 {exp * 100}µs，{TARGET_FPS:g}fps 的理论上限是 {need:.0f}µs"
+            f"手动曝光 {exp * 100}µs，{mode['fps']:g}fps 的理论上限是 {need:.0f}µs"
         )
         if exp * 100 > need:
-            lines.append(f"↑ 曝光本身已经超过帧周期，硬到不了 {TARGET_FPS:g}fps")
+            lines.append(f"↑ 曝光本身已经超过帧周期，硬到不了 {mode['fps']:g}fps")
     else:
         lines.append(f"自动曝光下读到 {exp * 100}µs，该值不可信，以对照实验为准")
 
@@ -343,13 +450,14 @@ def check_exposure(dev, auto, exp, base, locked):
         return _chk("exp", "曝光与帧率", "skip", lines)
 
     lines.append(
-        f"对照：自动曝光 {base['fps']:.1f}fps → 锁 16.6ms {locked['fps']:.1f}fps"
-        f"（提升 {locked['fps'] - base['fps']:+.1f}）"
+        f"对照：自动曝光 {base['fps']:.1f}fps → 锁 {lock_us / 1000:.1f}ms "
+        f"{locked['fps']:.1f}fps（提升 {locked['fps'] - base['fps']:+.1f}）"
     )
-    if base["fps"] < FPS_OK and locked["fps"] >= FPS_OK:
+    ok_line = mode["fps"] * FPS_OK_RATIO
+    if base["fps"] < ok_line and locked["fps"] >= ok_line:
         level = "bad"  # 结论重要，标成问题项，别让它淹没在 warn 里
         lines.append("↑ 掉帧是自动曝光拉长曝光造成的")
-    elif locked["fps"] < FPS_OK:
+    elif locked["fps"] < ok_line:
         level = "warn"
         lines.append("↑ 锁曝光也上不去，瓶颈不在曝光")
     else:
@@ -419,7 +527,7 @@ def check_cost(cap, base_fps):
 
 
 # ---------------- 7. 双相机并发 ----------------
-def check_concurrent(primary, other):
+def check_concurrent(primary, other, mode=None):
     """先测后路单独跑，再测两路同开。
 
     少了第一段，两路同开时后路读不到帧就只有一种解释"设备坏了"，
@@ -431,7 +539,8 @@ def check_concurrent(primary, other):
         return _chk("conc", "双相机并发", "skip", [f"另一路节点不存在: {other}"])
 
     # 第一段：后路自己关起门来跑
-    solo_cap = open_cap(other)
+    other_mode = pick_mode(other) or FALLBACK_MODE
+    solo_cap = open_cap(other, other_mode)
     if solo_cap is None:
         return _chk(
             "conc",
@@ -462,7 +571,7 @@ def check_concurrent(primary, other):
     caps, out = {}, {}
 
     def run(key, dev):
-        cap = open_cap(dev)
+        cap = open_cap(dev, mode if key == "a" else other_mode)
         if cap is None:
             out[key] = None
             return
@@ -518,8 +627,11 @@ def check_concurrent(primary, other):
         )
 
     pair = min(a["fps"], b["fps"])
-    level = "ok" if pair >= FPS_OK else "warn"
-    if level == "warn":
+    # 两路档位可能不同，按两者较低的档位判
+    pair_mode = {"fps": min((mode or FALLBACK_MODE)["fps"], other_mode["fps"])}
+    level = fps_level(pair, pair_mode)
+    if level != "ok":
+        level = "warn"
         lines.append(
             f"↑ 单路能跑 {solo_fps:.1f}fps，两路同开只剩 {pair:.1f}fps"
             " —— USB 带宽或 CPU 不够同时跑两路"
@@ -573,7 +685,7 @@ def _probe(path):
         return {}
 
 
-def check_timeline(dev, size=(1920, 1080), fps=TARGET_FPS, raw_fps=None):
+def check_timeline(dev, mode, raw_fps=None):
     """走 app.py 真正用的录制路径录几秒，验两件事：
 
     1. 文件内帧率是否等于相机出帧率 —— 这个才决定回放速度；
@@ -583,7 +695,7 @@ def check_timeline(dev, size=(1920, 1080), fps=TARGET_FPS, raw_fps=None):
     """
     rec = Recorder()
     path = os.path.join(tempfile.mkdtemp(), "doctor.avi")
-    ok, msg = rec.start(dev, path, size, fps)
+    ok, msg = rec.start(dev, path, mode["size"], mode["fps"])
     if not ok:
         return _chk("rec", "录制时间轴", "bad", [f"录制起不来: {msg}"])
 
@@ -656,23 +768,36 @@ def check_timeline(dev, size=(1920, 1080), fps=TARGET_FPS, raw_fps=None):
 
 
 # ---------------- 汇总 ----------------
-def _verdict(checks):
+def _verdict(checks, mode):
     facts = {}
     for c in checks:
         facts.update(c.get("facts") or {})
     raw = facts.get("fps_raw")
     locked = facts.get("fps_locked")
     prev_ratio = facts.get("preview_ratio")
+    ok_line = mode["fps"] * FPS_OK_RATIO
+    lock_us = exposure_lock_value(mode) * 100
 
     v = []
-    if raw is not None and raw < FPS_OK:
-        v.append(f"相机实际只给 {raw:.1f}fps，达不到 {TARGET_FPS:g}fps。")
-        if locked is not None and locked >= FPS_OK:
+    if raw is not None and raw < ok_line:
+        v.append(
+            f"相机这档声明 {mode['fps']:g}fps，实际只给 {raw:.1f}fps。"
+        )
+        if locked is not None and locked >= ok_line:
             v.append(
-                f"锁 16.6ms 曝光后回到 {locked:.1f}fps —— 掉帧是自动曝光拉长曝光造成的。"
+                f"锁 {lock_us / 1000:.1f}ms 曝光后回到 {locked:.1f}fps"
+                " —— 掉帧是自动曝光拉长曝光造成的。"
             )
         elif locked is not None:
-            v.append(f"锁 16.6ms 曝光也只有 {locked:.1f}fps —— 瓶颈不在曝光。")
+            v.append(
+                f"锁 {lock_us / 1000:.1f}ms 曝光也只有 {locked:.1f}fps —— 瓶颈不在曝光。"
+            )
+        # 建议要能落地：从声明的档位里挑一个实测能撑住的，直接给成启动参数
+        lower = [f for f in mode["declared"] if f <= raw + 1]
+        hint = max(lower) if lower else min(mode["declared"])
+        v.append(
+            f"建议请求帧率压到 {hint:g}fps 试：CAMERA_FPS={hint:g} python3 tools/app.py"
+        )
     # 相机没出流是硬件层面的故障，藏在明细里就会被忽略，必须进结论
     dead = facts.get("conc_dead")
     solo = facts.get("conc_solo")
@@ -686,7 +811,7 @@ def _verdict(checks):
             f"{dead}单独打开也一帧读不到 —— 查线、USB 口，或确认节点是不是出图的那个。"
         )
     pair = facts.get("conc_pair")
-    if pair is not None and pair < FPS_OK:
+    if pair is not None and pair < ok_line:
         v.append(
             f"两路同开各只剩 {pair:.1f}fps（单路 {solo:.1f}fps）—— 带宽或 CPU 不够同时跑两路。"
         )
@@ -721,35 +846,40 @@ def _verdict(checks):
 def run(primary, other=None):
     """跑完全部检测。primary 必填，other 是另一路相机（没有就跳过并发项）。"""
     t0 = time.time()
+    # 先问相机支持什么，再按它去开流 —— 整份体检都围绕这套档位判断，
+    # 后面的"帧率够不够"全部是相对这个值的比例，不是相对写死的 25fps。
+    table = parse_formats(_v4l2(primary, "--list-formats-ext"))
+    mode = pick_mode(primary, table) or FALLBACK_MODE
+
     checks = [
         _safe("link", "设备与链路", lambda: check_link(primary)),
-        _safe("fmt", "能力档位", lambda: check_formats(primary)),
+        _safe("fmt", "能力档位", lambda: check_formats(primary, table, mode)),
     ]
 
-    cap = open_cap(primary)
+    cap = open_cap(primary, mode)
     if cap is None:
         checks.append(
             _chk("neg", "格式协商回读", "bad", ["设备打不开，后续检测全部跳过"])
         )
-        return _report(primary, checks, t0)
+        return _report(primary, checks, t0, mode)
 
     try:
         checks.append(
-            _safe("neg", "格式协商回读", lambda: check_negotiation(primary, cap))
+            _safe("neg", "格式协商回读", lambda: check_negotiation(primary, cap, mode))
         )
 
         auto = ctrl(primary, "auto_exposure")
         exp = ctrl(primary, "exposure_time_absolute")
         base = sample(cap, SAMPLE_SEC)
-        checks.append(_safe("fps", "裸读帧率", lambda: check_fps_raw(base)))
+        checks.append(_safe("fps", "裸读帧率", lambda: check_fps_raw(base, mode)))
 
-        # 曝光对照：临时锁 2 秒看帧率，无论成败都要回到自动曝光，
+        # 曝光对照：临时锁短曝光看帧率，无论成败都要回到自动曝光，
         # 否则设备会停在手动档、画面定在某个亮度上。
         locked = None
         if auto is not None and auto != 1:
             try:
                 set_ctrl(primary, "auto_exposure", 1)
-                set_ctrl(primary, "exposure_time_absolute", LOCKED_EXPOSURE)
+                set_ctrl(primary, "exposure_time_absolute", exposure_lock_value(mode))
                 locked = sample(cap, LOCKED_SEC)
             finally:
                 set_ctrl(primary, "auto_exposure", auto)
@@ -759,7 +889,7 @@ def run(primary, other=None):
             _safe(
                 "exp",
                 "曝光与帧率",
-                lambda: check_exposure(primary, auto, exp, base, locked),
+                lambda: check_exposure(primary, auto, exp, base, locked, mode),
             )
         )
         checks.append(
@@ -768,14 +898,20 @@ def run(primary, other=None):
     finally:
         cap.release()
 
-    checks.append(_safe("conc", "双相机并发", lambda: check_concurrent(primary, other)))
+    checks.append(
+        _safe("conc", "双相机并发", lambda: check_concurrent(primary, other, mode))
+    )
     # 传入裸读帧率当下限基线：文件内帧率该和它一致，和墙钟时长比没有意义
     checks.append(
-        _safe("rec", "录制时间轴", lambda: check_timeline(primary, raw_fps=base["fps"]))
+        _safe(
+            "rec",
+            "录制时间轴",
+            lambda: check_timeline(primary, mode, raw_fps=base["fps"]),
+        )
     )
     checks.append(_safe("restore", "参数恢复", lambda: check_restore(primary)))
 
-    return _report(primary, checks, t0)
+    return _report(primary, checks, t0, mode)
 
 
 def check_restore(dev):
@@ -807,10 +943,11 @@ def check_restore(dev):
     )
 
 
-def _report(dev, checks, t0):
+def _report(dev, checks, t0, mode=None):
     return {
         "device": dev,
         "elapsed": round(time.time() - t0, 1),
+        "mode": mode or FALLBACK_MODE,
         "checks": checks,
-        "verdict": _verdict(checks),
+        "verdict": _verdict(checks, mode or FALLBACK_MODE),
     }

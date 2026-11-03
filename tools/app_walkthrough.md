@@ -31,8 +31,8 @@
 
 ```text
 项目根/
-├── deploy/camera_config.json   # 相机配对配置（两端共用）
-└── video/raw/                  # 录制产物：xxx.avi → 自动转 xxx.mp4
+├── data/camera_tool/camera_config.json   # 相机配对配置
+└── data/camera_tool/videos/              # 录制产物：xxx.avi → 自动转 xxx.mp4
 ```
 
 `app.py` 里用 `TOOLS_DIR` 的上一级推出 `ROOT_DIR`，所以整包 tools/ 可以直接拷到别的项目结构里，只要保持"tools 的上一级是项目根"。
@@ -53,16 +53,21 @@ cd 项目根/tools && python3 app.py     # 监听 0.0.0.0:8080
 
 | 常量 | 值 | 说明 |
 | --- | --- | --- |
-| `REC_SIZE` | 1920x1080 | 录制/采集分辨率 |
-| `REC_FPS` | 25 | 向 V4L2 请求的帧率（不是 30，见下） |
-| `PREVIEW_SIZE` | 1280x720 | 预览缩略尺寸 |
+| `PREVIEW_SIZE` | 1280x720 | 预览缩略尺寸上限（相机档位更小时不放大） |
 | `PREVIEW_FPS` | 15 | 预览推流帧率 |
 
-**为什么是 25fps**：1080p MJPG 走 USB2 实测上限约 26fps，要 30 没意义；25 是相机支持的整数档，驱动时间戳更精确。
+分辨率与帧率**不再是常量**：`pick_mode(path)` 现场问相机 `v4l2-ctl --list-formats-ext`，
+在 MJPG 档位里优先取 1920x1080，取该分辨率声明的最高帧率（不超过 30）。
+理由：相机各不相同，硬写 25fps 时一台只声明 30fps 的相机会被逼去凑一个不存在的档位，
+协商反复、帧间隔抖、录出来的文件时长也跟着歪。请求值必须落在相机声明过的档位上。
+
+选档规则在 `camera_doctor.pick_mode()`，`app.py` 和体检共用同一套，
+所以"体检说能跑多少"和"录制实际按多少跑"不会打架。现场要临时压一档：
+`CAMERA_FPS=15 python3 app.py`。
 
 ### Camera 类：一路相机的完整生命周期
 
-- `open(path)`：`cv2.VideoCapture(path, CAP_V4L2)` → 设 FOURCC=MJPG、1920x1080、25fps → **格式协商之后**才 `reset_and_init_hw()`。顺序不能反：打开设备时 ISP 会重置控制项，先设参数会被冲掉。成功后起 `_loop` 线程。
+- `open(path)`：`pick_mode(path)` 选档 → `cv2.VideoCapture(path, CAP_V4L2)` → 按选定档位设 FOURCC=MJPG / 宽高 / 帧率 → **格式协商之后**才 `reset_and_init_hw()`。顺序不能反：打开设备时 ISP 会重置控制项，先设参数会被冲掉。成功后起 `_loop` 线程，并把档位记在 `self.mode`。
 - `_loop()`：持续 `cap.read()`，把整帧存 `self.frame`、把**压缩好的 720p JPEG 缓存在 `self.jpeg_buf`**。预览路由直接取缓存，避免每个 HTTP 连接都重复编码。每 5 秒打一次实测抓帧 fps。
 - `snapshot()`：加锁返回当前帧副本（抓拍用）。
 - `close()`：置 `running=False` → join 0.6s → `cap.release()`。**任何要独占设备的操作前都必须先调它**。
@@ -110,7 +115,7 @@ cd 项目根/tools && python3 app.py     # 监听 0.0.0.0:8080
 
 ```text
 ffmpeg -y -loglevel error \
-  -f v4l2 -input_format mjpeg -video_size 1920x1080 -framerate 25 -i /dev/videoN \
+  -f v4l2 -input_format mjpeg -video_size <档位宽x高> -framerate <档位帧率> -i /dev/videoN \
   -c:v copy out.avi
 ```
 
@@ -118,7 +123,8 @@ ffmpeg -y -loglevel error \
 
 - **`start()` 用 `SETTLE=0.4s` 兜底**：ffmpeg 起不来（设备被占、参数不支持）会立刻退出，等 0.4 秒再 `poll()` 就能抓到，并把 stderr 尾部当错误信息返回——比事后"文件是 0 字节"好排查得多。
 - **stderr 落临时文件，不用管道**：管道写满会把 ffmpeg 卡死，而这里只在它退出时才读。
-- **`stop()` 发 SIGINT，不发 kill**：ffmpeg 收到 SIGINT 会**写完 AVI 索引**再退出；直接 kill 留下的是打不开的文件。等 6 秒（`STOP_TIMEOUT`）还不退才 kill。返回码 255（`SIGINT_EXIT`）算正常收尾。
+- **`stop()` 发 SIGINT，不发 kill**：ffmpeg 收到 SIGINT 会**写完 AVI 索引**再退出；直接 kill 留下的是打不开的文件。等 4 秒（`STOP_TIMEOUT`）→ SIGTERM 再等 2 秒 → 最后才 kill。返回码 0 / 255（SIGINT）/ -15（SIGTERM）都算正常收尾。
+- **参数必须在 `start()` 之前写完**：流跑起来以后再 `v4l2-ctl -c` 改控制项，UVC 驱动会重置视频流，ffmpeg 已排队的 buffer 全部失效，报 `ioctl(VIDIOC_QBUF): Bad file descriptor`，录制直接废掉。原版有个 `_reapply_controls()` 线程专门在开流 1 秒后补参数，就是这个雷，已删除。
 - 一次只录一个文件，`start/stop` 不重入，`path` 保留最近一次输出供 `remux()` 用。
 
 ---
@@ -143,8 +149,8 @@ ffmpeg -y -loglevel error \
 | `link` | 设备与链路 | 节点指向、谁在占用（`fuser`）、`lsusb -t` 的 USB 链路（出现 12M/1.5M 全速链路直接判 bad） |
 | `fmt` | 能力档位 | `v4l2-ctl --list-formats-ext` 解析出支持的分辨率/帧率档位 |
 | `neg` | 格式协商回读 | 打开后实际生效的 FOURCC/尺寸/帧率是否等于请求值 |
-| `fps` | 裸读帧率 | 纯 `cap.read()` 采样 3 秒的实测 fps（达标 24，低于 20 警告） |
-| `exp` | 曝光与帧率 | **锁 2 秒短曝光做对照**（`LOCKED_EXPOSURE=166`，16.6ms），看完立刻恢复原值——判断掉帧是不是曝光时间太长导致 |
+| `fps` | 裸读帧率 | 纯 `cap.read()` 采样 3 秒的实测 fps；达标线是"档位 × 90%"，低于"档位 × 75%"报警 |
+| `exp` | 曝光与帧率 | **锁 2 秒短曝光做对照**（取帧周期的 40%，30fps 是 13.3ms，15fps 是 26.7ms），看完立刻恢复原值——判断掉帧是不是曝光时间太长导致 |
 | `cost` | 处理开销拆解 | 只量**预览链路**：read / resize 到 720p / imencode 各耗时（8 轮），区分"相机给不出"还是"我们处理不完"；刻意不计已下线的 VideoWriter 路径 |
 | `conc` | 双相机并发 | 后路单独跑基线 → 两路同时跑，看互相抢 USB 带宽掉多少 |
 | `rec` | 录制时间轴 | 录 3 秒，对比**文件内帧率与裸读帧率**（不是和墙钟比），查时间轴是否被拉伸 |
@@ -168,7 +174,7 @@ ffmpeg -y -loglevel error \
 - 日志面板：所有接口返回的 `msg` 都打到日志里，现场排查主要看它；
 - 体检报告：`renderReport()` 把 `checks` 按 ok/warn/bad 渲染成条目 + 结论列表。
 
-两个辅助函数：`postForm()`（`URLSearchParams`，对应后端 `request.form`）、`postJson()`（对应 `request.get_json()`）。页面规格文字由服务端按常量拼好传入（`spec=f"MJPG {REC_SIZE[0]}×{REC_SIZE[1]} {REC_FPS}p"`），**不在 HTML 里写死**——以前模板里写的是 30p，改常量时页面会骗人。
+两个辅助函数：`postForm()`（`URLSearchParams`，对应后端 `request.form`）、`postJson()`（对应 `request.get_json()`）。页面规格文字由服务端传入，现在写的是"MJPG 自适应档位"——帧率开流时才知道，写死一个数就是骗人。录制目录也由服务端传入，直接显示在页面底部。
 
 ---
 
@@ -203,3 +209,26 @@ ffmpeg -y -loglevel error \
 
 1. `camera_doctor.DEFAULT_CONTROLS` 仍是 AGV 那套相机参数（brightness=0、contrast=2、saturation=43、gamma=108、auto_exposure=3 …）。这个工具打开相机时会写进设备，体检结束也按这套恢复——但生产 `main.py` 不设这些控制项，用的是驱动默认值。如果布面检测对亮度/色彩敏感，跑完工具后建议核对一次画面，或把 `DEFAULT_CONTROLS` 改成适合本现场的基线。
 2. 端口与现有工具不冲突（本地服务 8001、`camera/run.sh` 预览 5011），但**摄像头会冲突**：同一时间只能有一个程序占用 `/dev/videoN`。
+
+### 移植后的体验修复
+
+原版有个使用陷阱：**抓拍用下拉框里选中的设备，但预览/录制/体检只读配置文件**。没点"保存配对"时，页面明明选好了设备，预览却报"尚未配置前相机"。
+
+现已改为：`/api/stream/start`、`/api/record/start`、`/api/doctor` 都接受可选的 `path` 表单字段，页面把当前选中的设备直接传过去；只有没传时才回退到 `camera_config.json`。同时抓拍成功后，若该通道设备尚未保存，日志会提示"未保存配对"；`camera_config.json` 仍然只承担**刷新页面后记住上一个选择**的作用。
+
+改完后需要强制刷新页面（模板有改动），再试预览。
+
+### 第二轮：自适应帧率 + 录制中断修复
+
+| 问题 | 原因 | 改法 |
+| --- | --- | --- |
+| 帧率写死 25 | 相机型号不同，声明的档位不同；请求一个没声明的档位，驱动只能自己凑 | `camera_doctor.pick_mode()` 读 `--list-formats-ext`，优先 1080p 取最高可用档（上限 30），app 和体检共用；判定阈值改成"档位 × 90% / 75%" |
+| 录制报 `ioctl(VIDIOC_QBUF): Bad file descriptor`，ffmpeg 最后被 SIGKILL（-9） | `_reapply_controls()` 在 ffmpeg 开流 1 秒后跑 `v4l2-ctl -c`；UVC 驱动会因此重置视频流，ffmpeg 排队的 buffer 全失效 | 删掉该线程，参数改在 `rec.start()` 之前写入；`stop()` 增加 SIGTERM 兜底（4s SIGINT → 2s SIGTERM → kill） |
+| 停止录制时偶发"当前没有录制任务" | 前端可能并发发两次 stop，第一次还在等 ffmpeg 收尾，第二次看到 `proc=None` | `Recorder` 加锁，收尾串行化 |
+| 不知道视频存哪 | 只打在启动日志里 | 页面底部直接显示目录，停止时的日志/返回值带完整路径 |
+
+录制文件位置：**`data/camera_tool/videos/`**（项目根下）。文件先写成 `.avi`，正常停止后 `Camera.remux()` 用 `ffmpeg -c copy` 转成同名 `.mp4` 并删掉 avi。异常中断时 avi 会留在原地，能打开就手动转一次：
+
+```bash
+ffmpeg -i data/camera_tool/videos/front_xxx.avi -c copy data/camera_tool/videos/front_xxx.mp4
+```
