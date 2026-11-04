@@ -43,6 +43,22 @@ CAMERA_FPS=15 python3 tools/app.py
 
 依赖系统命令 `v4l2-ctl` 和 `ffmpeg`。**预览、录制、体检都会独占摄像头**，与生产 `main.py`、`camera/01_app.py`、`run_tools.py` 里的拍照功能不能同时运行。
 
-注意：`camera_doctor.DEFAULT_CONTROLS` 是随代码一起移植过来的 AGV 相机参数（brightness/contrast/saturation/gamma 等），打开相机时会写进设备，体检结束也会按这一套恢复。如果布面检测对亮度色彩敏感，先确认这套值适合本现场，或改成自己的基线。
+相机控件统一在 `camera_doctor.DEFAULT_CONTROLS`（只有这一处真源，`app.py` 开流和体检恢复都走它）：
+
+```python
+auto_exposure = 1            # 手动曝光
+exposure_time_absolute = 20  # 单位 100µs → 2ms
+gain = 100
+```
+
+固定曝光而不是自动曝光：布面检测要的是"同一批布换个时间拍，像素值也对得上"。
+自动曝光会随环境光慢慢漂移，而 normal bank 是学习那套亮度，检测时亮度一变，
+patch 特征整体偏移，误报就来了。写入时会先用 `v4l2-ctl --list-ctrls` 读量程，
+**超量程的值自动夹住并打 warning**（有些相机曝光上限只有 20ms）。
+
+注意：生产链路的 `vision/train.py` / `main.py` 开相机时**不设这些控制项**，用的是驱动默认值。
+要让学习和检测的亮度口径一致，得把同一套参数也加到生产开相机的地方，否则会出现
+"学习时一个亮度、检测时另一个亮度"。
+
 
 代码讲解见 `tools/app_walkthrough.md`。

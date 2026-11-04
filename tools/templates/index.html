@@ -634,7 +634,7 @@ async function setChannel(ch) {
 async function capture() {
   const path = state.dev[state.ch];
   if (!path) { log("先选设备再抓拍", "err"); return; }
-  log("抓拍中，自动曝光收敛约 3 秒…");
+  log("抓拍中，曝光固定，等待画面稳定…");
   try {
     const r = await postForm("/api/pair/capture", { path });
     if (r.status === "success") {

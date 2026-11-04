@@ -1,4 +1,4 @@
-"""相机调试与录制：持续自动曝光，适应前后相机不同光照。
+"""相机调试与录制：固定曝光 2ms + 增益 100，保证不同时间拍出来的画面一致。
 
 移植自 AGV08/tools/app.py，保留原功能（抓拍配对、预览、ffmpeg 直采录制、相机体检）。
 与生产 main.py 无关，只做现场调试；预览/录制/体检都会独占摄像头。
@@ -77,29 +77,19 @@ class Camera:
         self._loop_thread = None
 
     # ---------------- 底层 V4L2 控制 ----------------
-    def set_v4l2(self, path, ctrl, val):
-        r = subprocess.run(
-            ["v4l2-ctl", "-d", path, "-c", f"{ctrl}={val}"],
-            capture_output=True,
-            text=True,
-            timeout=3,
-        )
-        if r.returncode:
-            raise RuntimeError(f"相机参数设置失败 {ctrl}={val}: {r.stderr.strip()}")
-
-    def get_v4l2(self, path, ctrl):
-        """读取硬件当前生效的真实参数值"""
-        r = subprocess.run(
-            ["v4l2-ctl", "-d", path, "-C", ctrl], capture_output=True, text=True
-        )
-        m = re.search(rf"{ctrl}:\s*(\d+)", r.stdout)
-        return int(m.group(1)) if m else None
-
     def reset_and_init_hw(self, path):
-        # 显式设置支持的控制项；本机 v4l2-ctl 不支持 --reset-controls。
-        # 清单在 camera_doctor 里，体检结束写回的也是同一份，避免两处走偏。
-        for ctrl, value in camera_doctor.DEFAULT_CONTROLS.items():
-            self.set_v4l2(path, ctrl, value)
+        # 清单和写入顺序都在 camera_doctor 里（含超出量程时自动夹取），
+        # 体检结束写回的也是同一份，避免两处走偏。
+        written, failed = camera_doctor.apply_controls(path)
+        if failed:
+            # 单项写不进去不该让整台设备不可用（有些相机没有 gain）
+            log.warning("部分相机参数没写进去: %s", "；".join(failed))
+        if written.get("exposure_time_absolute"):
+            log.info(
+                "曝光已固定: %sµs，gain=%s",
+                written["exposure_time_absolute"] * 100,
+                written.get("gain"),
+            )
 
     def open(self, path):
         if self.path == path and self.cap and self.cap.isOpened():
@@ -292,12 +282,12 @@ def index():
 def pair_capture():
     dev_path = request.form.get("path")
 
-    # 1. 开启自动曝光模式并让 ISP 自适应测光
+    # 1. 按固定曝光开流（open 里已经写好 2ms / gain 100）
     if not cam.open(dev_path):
         return jsonify({"status": "error", "msg": "无法打开设备，可能被占用"})
 
-    # 持续采集时等待自动测光收敛；不读取缓存曝光值作为手动目标。
-    time.sleep(3.0)
+    # 曝光是固定的，没有 AEC 要收敛，等几帧让首帧编码器/ISP 稳定即可
+    time.sleep(1.0)
 
     frame = cam.snapshot()
     if frame is None:
@@ -327,7 +317,7 @@ def pair_save():
         json.dump(data, f, indent=4, ensure_ascii=False)
     log.info(f"配置已更新并固化: {data} -> {CONFIG_FILE}")
     return jsonify(
-        {"status": "success", "msg": "相机配对已保存，预览和录制使用自动曝光"}
+        {"status": "success", "msg": "相机配对已保存，预览和录制使用固定曝光"}
     )
 
 
@@ -345,7 +335,7 @@ def stream_start():
         )
 
     if cam.open(p):
-        return jsonify({"status": "success", "msg": "实时流已连接（自动曝光）"})
+        return jsonify({"status": "success", "msg": "实时流已连接（固定曝光）"})
     return jsonify({"status": "error", "msg": f"打开设备失败: {p}"})
 
 

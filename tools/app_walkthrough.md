@@ -96,7 +96,7 @@ cd 项目根/tools && python3 app.py     # 监听 0.0.0.0:8080
 
 几个容易踩的实现点：
 
-1. **抓拍要等 3 秒**：`auto_exposure=3`（持续自动曝光）下，刚打开的画面还没测光收敛，立刻抓会偏暗/偏亮。代码明确不读缓存曝光值当手动目标。
+1. **抓拍要等一会儿**：现在是固定曝光（2ms / gain 100），没有 AEC 要收敛，只等 1 秒让首帧编码/ISP 稳定；早期版本用自动曝光时要等 3 秒测光。
 2. **录制前必须关预览**：`record_start` 里第一件事就是 `cam.close()`。ffmpeg 和 OpenCV 同时开同一个 `/dev/videoN` 会互相抢。
 3. **录制后补设参数**：ffmpeg 打开 V4L2 会重置控制项，`_reapply_controls()` 在后台线程里等 1 秒（等协商完）再把 `DEFAULT_CONTROLS` 写回去，否则录出来的画面参数和预览不一致。
 4. **录制中禁止体检**：`/api/doctor` 检查 `rec.running`，直接拒绝——录制时设备被 ffmpeg 独占，体检只会测出一堆"打不开"。
@@ -207,7 +207,8 @@ ffmpeg -y -loglevel error \
 
 **移植后要注意的两点**：
 
-1. `camera_doctor.DEFAULT_CONTROLS` 仍是 AGV 那套相机参数（brightness=0、contrast=2、saturation=43、gamma=108、auto_exposure=3 …）。这个工具打开相机时会写进设备，体检结束也按这套恢复——但生产 `main.py` 不设这些控制项，用的是驱动默认值。如果布面检测对亮度/色彩敏感，跑完工具后建议核对一次画面，或把 `DEFAULT_CONTROLS` 改成适合本现场的基线。
+1. `camera_doctor.DEFAULT_CONTROLS` 已按本项目改过：`auto_exposure=1`（手动）、`exposure_time_absolute=20`（2ms，实拍扫描验证零过曝）、`gain=100`，其余亮度/色彩项沿用移植来的值。打开相机写一遍，体检结束按同一份恢复，写入前会用 `--list-ctrls` 读量程并把超量程的值夹住（夹了会打 warning）。
+2. **生产链路还没同步**：`vision/train.py` 只是 `CAP_PROP_FPS=60`、不碰曝光，`main.py` 也不设控制项。结果是"工具里固定曝光、生产里自动曝光"，学习建库和在线检测的亮度口径可能对不上。要让固定曝光真正生效，得把同一套参数加到生产开相机的地方。
 2. 端口与现有工具不冲突（本地服务 8001、`camera/run.sh` 预览 5011），但**摄像头会冲突**：同一时间只能有一个程序占用 `/dev/videoN`。
 
 ### 移植后的体验修复

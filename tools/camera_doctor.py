@@ -27,7 +27,19 @@ except ImportError:  # 直接运行：cd tools && python3 app.py
 
 # app.py 打开相机时写回的一套控制项，也是体检结束后的恢复目标。
 # 放在这里而不是各写一份：改参数时只需要改这一处。
+#
+# 曝光固定成手动 2ms + 增益 100：布面检测要的是"同一批布在不同时间拍出来的
+# 像素值也一致"。自动曝光会随环境光缓慢漂移，normal bank 是学习时那套亮度，
+# 检测时亮度一变，patch 特征整体偏移，误报就来了。
+#
+# 为什么是 2ms：实拍扫描（tools/exposure_scan.py，灯关闭、环境光）实测——
+# 2ms 均值 ~100 无过曝，5ms 已有 0.7% 像素顶白，10ms 过曝 90% 画面全糊。
+# 曝光越短拖影越短（拖影长度 = 布速 × 曝光时间），高光余量也越大。
+# 注意：如果以后重新开市电灯，曝光需回到 10ms 的整数倍（50Hz 防频闪）。
 DEFAULT_CONTROLS = {
+    "auto_exposure": 1,  # 1=手动。必须先切手动，曝光/增益才写得进去
+    "exposure_time_absolute": 20,  # 单位 100µs → 2ms，实拍验证零过曝
+    "gain": 100,  # 曝光到顶就用增益补亮度；再高噪点会明显，别超过 128
     "brightness": 0,
     "contrast": 2,
     "saturation": 43,
@@ -37,8 +49,10 @@ DEFAULT_CONTROLS = {
     "white_balance_automatic": 1,
     "power_line_frequency": 1,
     "backlight_compensation": 0,
-    "auto_exposure": 3,  # 自动曝光，适应前后相机不同光照
 }
+
+# 写入顺序：曝光模式必须先切，否则后面两项会被自动曝光覆盖掉
+CONTROL_ORDER = ("auto_exposure", "exposure_time_absolute", "gain")
 
 # 工作档位不写死，从相机自己声明的 MJPG 档位里选（见 pick_mode）：
 # 换一台只支持 1080p@15 的相机，15fps 就是它的正常值，不该判成"掉帧"。
@@ -62,7 +76,7 @@ SOLO_SEC = 1.5  # 后路单独跑基线
 CONC_SEC = 2.0  # 双相机并发采样时长
 REC_SEC = 3.0  # 录制时间轴核对时长
 COST_ROUNDS = 8  # 单帧处理耗时测几轮
-EXPOSURE_LOCK_RATIO = 0.4  # 对照曝光取帧周期的 40%，任何档位都短于帧周期
+EXPOSURE_PROBE = 10  # 对照用的短曝光，单位 100µs → 1ms（与固定值 2ms 错开才有对照意义）
 
 
 # ---------------- 底层小工具 ----------------
@@ -89,21 +103,75 @@ def set_ctrl(dev, name, val):
     _v4l2(dev, "-c", f"{name}={val}")
 
 
+def ctrl_ranges(dev):
+    """解析 `--list-ctrls`，返回 {控件名: (min, max, step)}。
+
+    不同相机同一个控件的量程差很远（exposure_time_absolute 有的到 2500，
+    有的只有 50），照抄固定值可能直接被拒，所以写之前先问量程。
+    """
+    out = {}
+    for line in _v4l2(dev, "--list-ctrls").splitlines():
+        m = re.match(r"\s*(\w+)\s+0x[0-9a-fA-F]+\s+\(\w+\)\s*:\s*(.*)$", line)
+        if not m:
+            continue
+        name, tail = m.group(1), m.group(2)
+
+        def num(key):
+            mm = re.search(rf"{key}=(-?\d+)", tail)
+            return int(mm.group(1)) if mm else None
+
+        out[name] = (num("min"), num("max"), num("step"))
+    return out
+
+
+def _clamp(val, rng):
+    """把值夹进相机量程，并按 step 对齐。量程读不到就原样返回。"""
+    lo, hi, step = rng
+    if lo is None or hi is None:
+        return val
+    v = max(lo, min(hi, val))
+    if step and step > 1:
+        v = lo + ((v - lo) // step) * step
+    return int(v)
+
+
+def _ordered_controls():
+    """DEFAULT_CONTROLS 的写入顺序：曝光模式在前，其余照原顺序。"""
+    head = [n for n in CONTROL_ORDER if n in DEFAULT_CONTROLS]
+    return head + [n for n in DEFAULT_CONTROLS if n not in head]
+
+
+def apply_controls(dev):
+    """把 DEFAULT_CONTROLS 写进设备，超出量程的值自动夹住。
+
+    返回 (实际写入的值, 问题说明)。问题里既有"写不进去"，也有"被量程夹掉"——
+    后者必须说出来：2ms 曝光在只到 1ms 的相机上会被写成 1ms，
+    画面亮度就跟预期差一截，而且这种差异在日志里看不出来。
+    """
+    ranges = ctrl_ranges(dev)
+    written, issues = {}, []
+    for name in _ordered_controls():
+        want = DEFAULT_CONTROLS[name]
+        rng = ranges.get(name)
+        val = _clamp(want, rng) if rng else want
+        set_ctrl(dev, name, val)
+        got = ctrl(dev, name)
+        if val != want:
+            issues.append(f"{name}(想 {want}，超量程按 {val} 写)")
+        elif got is not None and got != val:
+            issues.append(f"{name}(想 {val}，实际 {got})")
+        else:
+            written[name] = val
+    return written, issues
+
+
 def restore_defaults(dev):
     """把设备写回 app.py 那套控制项，返回没设成功的项名。
 
-    体检会临时锁曝光做对照，中途异常时 auto_exposure 可能停在手动档。
+    体检会临时改曝光做对照，中途异常时可能停在探测用的短曝光上。
     这里逐项写回，不依赖前面是否恢复成功，所以调用方放在 finally 里兜底。
     """
-    failed = []
-    for name, val in DEFAULT_CONTROLS.items():
-        before = ctrl(dev, name)
-        set_ctrl(dev, name, val)
-        after = ctrl(dev, name)
-        # 写不进去（只读项、设备已拔）不影响体检结论，但要能看见
-        if after is not None and after != val:
-            failed.append(f"{name}({before}→{after})")
-    return failed
+    return apply_controls(dev)[1]
 
 
 def _fourcc_text(v):
@@ -255,13 +323,31 @@ def parse_formats(text):
     return out
 
 
+def exposure_us():
+    """固定曝光的微秒值；自动曝光（auto_exposure≠1）或读不到时返回 None。"""
+    if DEFAULT_CONTROLS.get("auto_exposure") != 1:
+        return None
+    v = DEFAULT_CONTROLS.get("exposure_time_absolute")
+    return v * 100 if v else None
+
+
 def fps_ceiling():
-    """请求帧率上限。默认 FPS_CEIL，现场可用环境变量 CAMERA_FPS 临时压一档。"""
+    """请求帧率上限。
+
+    默认 FPS_CEIL，但要同时受固定曝光约束：帧周期不可能短于曝光时间，
+    25ms 曝光就只能到 40fps。现场还能用 CAMERA_FPS 再压一档。
+    """
+    cap = FPS_CEIL
+    exp = exposure_us()
+    if exp:
+        cap = min(cap, 1_000_000 / exp)
     try:
         v = float(os.environ.get("CAMERA_FPS", "").strip())
-        return v if v > 0 else FPS_CEIL
+        if v > 0:
+            cap = min(cap, v)
     except ValueError:
-        return FPS_CEIL
+        pass
+    return cap
 
 
 def pick_mode(dev=None, table=None):
@@ -323,10 +409,9 @@ def fps_level(fps, mode):
     return "bad"
 
 
-def exposure_lock_value(mode):
-    """对照用的手动曝光值（单位 100µs）：取帧周期的 40%。"""
-    period_us = 1_000_000 / mode["fps"] if mode["fps"] else 40000
-    return max(10, int(period_us * EXPOSURE_LOCK_RATIO / 100))
+def exposure_lock_value():
+    """对照用的短曝光值（单位 100µs），固定 2ms。"""
+    return EXPOSURE_PROBE
 
 
 def check_formats(dev, table=None, mode=None):
@@ -427,9 +512,11 @@ def check_fps_raw(s, mode):
 
 # ---------------- 5. 曝光对照 ----------------
 def check_exposure(dev, auto, exp, base, locked, mode):
-    """自动曝光下的帧率 vs 锁短曝光的帧率，差值就是曝光拖累的量。"""
-    lock_us = exposure_lock_value(mode) * 100  # 微秒
-    lines = [f"auto_exposure={auto}，exposure_time_absolute={exp}（单位 100µs）"]
+    """当前（固定）曝光 vs 临时短曝光的帧率差，就是曝光拖累的量。"""
+    probe_us = EXPOSURE_PROBE * 100  # 微秒
+    lines = [
+        f"auto_exposure={auto}（1=手动），exposure_time_absolute={exp}（单位 100µs）"
+    ]
     # 自动曝光下这个控制量是上次生效值或残留值，跟当下出帧率可以完全矛盾
     # （比如报 204ms 却还在出 25fps），所以只在手动曝光时才拿它做硬判断。
     manual = auto == 1
@@ -438,7 +525,8 @@ def check_exposure(dev, auto, exp, base, locked, mode):
     elif manual:
         need = 1_000_000 / mode["fps"]  # 档位允许的最长曝光，微秒
         lines.append(
-            f"手动曝光 {exp * 100}µs，{mode['fps']:g}fps 的理论上限是 {need:.0f}µs"
+            f"手动曝光 {exp * 100}µs，{mode['fps']:g}fps 的帧周期是 {need:.0f}µs，"
+            f"余量 {need - exp * 100:.0f}µs"
         )
         if exp * 100 > need:
             lines.append(f"↑ 曝光本身已经超过帧周期，硬到不了 {mode['fps']:g}fps")
@@ -446,20 +534,24 @@ def check_exposure(dev, auto, exp, base, locked, mode):
         lines.append(f"自动曝光下读到 {exp * 100}µs，该值不可信，以对照实验为准")
 
     if locked is None:
-        lines.append("曝光已锁定或不可调，跳过对照")
+        lines.append("曝光不可调，跳过对照")
         return _chk("exp", "曝光与帧率", "skip", lines)
 
+    base_desc = f"当前 {exp * 100}µs" if exp else "当前曝光"
     lines.append(
-        f"对照：自动曝光 {base['fps']:.1f}fps → 锁 {lock_us / 1000:.1f}ms "
+        f"对照：{base_desc} {base['fps']:.1f}fps → 临时锁 {probe_us / 1000:.1f}ms "
         f"{locked['fps']:.1f}fps（提升 {locked['fps'] - base['fps']:+.1f}）"
     )
     ok_line = mode["fps"] * FPS_OK_RATIO
     if base["fps"] < ok_line and locked["fps"] >= ok_line:
         level = "bad"  # 结论重要，标成问题项，别让它淹没在 warn 里
-        lines.append("↑ 掉帧是自动曝光拉长曝光造成的")
+        lines.append(
+            f"↑ 掉帧是 {exp * 100 if exp else ''}µs 曝光占满帧周期造成的："
+            "要么缩短曝光、要么把帧率档位降下来"
+        )
     elif locked["fps"] < ok_line:
         level = "warn"
-        lines.append("↑ 锁曝光也上不去，瓶颈不在曝光")
+        lines.append("↑ 缩短曝光也上不去，瓶颈不在曝光")
     else:
         level = "ok"
 
@@ -776,7 +868,8 @@ def _verdict(checks, mode):
     locked = facts.get("fps_locked")
     prev_ratio = facts.get("preview_ratio")
     ok_line = mode["fps"] * FPS_OK_RATIO
-    lock_us = exposure_lock_value(mode) * 100
+    probe_ms = exposure_lock_value() / 10.0  # 单位 100µs → ms
+    cur_exp = DEFAULT_CONTROLS.get("exposure_time_absolute")
 
     v = []
     if raw is not None and raw < ok_line:
@@ -785,12 +878,12 @@ def _verdict(checks, mode):
         )
         if locked is not None and locked >= ok_line:
             v.append(
-                f"锁 {lock_us / 1000:.1f}ms 曝光后回到 {locked:.1f}fps"
-                " —— 掉帧是自动曝光拉长曝光造成的。"
+                f"临时把曝光缩到 {probe_ms:.1f}ms 就回到 {locked:.1f}fps"
+                f" —— 掉帧是 {cur_exp * 100 if cur_exp else '长'}µs 曝光占满帧周期造成的。"
             )
         elif locked is not None:
             v.append(
-                f"锁 {lock_us / 1000:.1f}ms 曝光也只有 {locked:.1f}fps —— 瓶颈不在曝光。"
+                f"曝光缩到 {probe_ms:.1f}ms 也只有 {locked:.1f}fps —— 瓶颈不在曝光。"
             )
         # 建议要能落地：从声明的档位里挑一个实测能撑住的，直接给成启动参数
         lower = [f for f in mode["declared"] if f <= raw + 1]
@@ -873,18 +966,20 @@ def run(primary, other=None):
         base = sample(cap, SAMPLE_SEC)
         checks.append(_safe("fps", "裸读帧率", lambda: check_fps_raw(base, mode)))
 
-        # 曝光对照：临时锁短曝光看帧率，无论成败都要回到自动曝光，
-        # 否则设备会停在手动档、画面定在某个亮度上。
+        # 曝光对照：临时把曝光缩到 2ms 看帧率，量完立刻恢复原来的模式和值。
+        # 默认就是手动长曝光，所以这里不能再用"自动→手动"的老条件，
+        # 否则这一项永远跑不到。
         locked = None
-        if auto is not None and auto != 1:
+        if exp is not None:
             try:
                 set_ctrl(primary, "auto_exposure", 1)
-                set_ctrl(primary, "exposure_time_absolute", exposure_lock_value(mode))
+                set_ctrl(primary, "exposure_time_absolute", exposure_lock_value())
                 locked = sample(cap, LOCKED_SEC)
             finally:
-                set_ctrl(primary, "auto_exposure", auto)
                 if exp is not None:
                     set_ctrl(primary, "exposure_time_absolute", exp)
+                if auto is not None:
+                    set_ctrl(primary, "auto_exposure", auto)
         checks.append(
             _safe(
                 "exp",
@@ -927,8 +1022,8 @@ def check_restore(dev):
             "参数恢复",
             "warn",
             [
-                "这些项没写回默认值: " + "、".join(failed),
-                "↑ 手动 v4l2-ctl 设一次，或重插相机",
+                "这些项和设定值不一致: " + "、".join(failed),
+                "↑ 量程不够就换一组能用到底的值；写不进去的项手动 v4l2-ctl 试一次",
             ],
             restore_failed=len(failed),
         )
@@ -937,7 +1032,11 @@ def check_restore(dev):
         "参数恢复",
         "ok",
         [
-            f"已写回 {len(DEFAULT_CONTROLS)} 项，自动曝光 auto_exposure={DEFAULT_CONTROLS['auto_exposure']}",
+            f"已写回 {len(DEFAULT_CONTROLS)} 项：auto_exposure="
+            f"{DEFAULT_CONTROLS['auto_exposure']}（手动）、"
+            f"{DEFAULT_CONTROLS.get('exposure_time_absolute', 0) * 100}µs、"
+            f"gain={DEFAULT_CONTROLS.get('gain')}",
+            "超出相机量程的值已自动夹到范围内",
             "体检不留下状态：格式和帧率每次 open 都会重设，控制项由这一步复原",
         ],
     )
