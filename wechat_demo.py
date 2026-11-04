@@ -21,6 +21,11 @@ WECHAT_TOKEN = "token"
 WECHAT_TEMPLATE_ID = "template_id"
 WECHAT_OPENIDS = "openids"
 WECHAT_PAGE_URL = "page_url"
+WECHAT_ENABLED = "enabled"
+WECHAT_DRY_RUN = "dry_run"
+WECHAT_MAX_RECIPIENTS = "max_recipients"
+DEFAULT_MAX_RECIPIENTS = 1
+HARD_RECIPIENT_LIMIT = 10
 
 access_token_cache = {
     "value": "",
@@ -44,65 +49,83 @@ def verify_callback(signature, timestamp, nonce, echostr):
 
 def send_demo_alert():
     config = load_config()
-    access_token = get_access_token(config)
-    results = []
-
-    for openid in config[WECHAT_OPENIDS]:
-        results.append(
-            send_template_message(
-                config,
-                access_token,
-                openid,
-                "demo-device-001",
-                "这是一条代码触发的微信测试通知",
-                now_text(),
-            )
-        )
-
-    return {
-        "ok": True,
-        "sent": len(results),
-        "results": results,
-    }
+    return send_to_selected_recipients(
+        config,
+        "demo-device-001",
+        "这是一条代码触发的微信测试通知",
+        now_text(),
+    )
 
 
 def send_defect_alert(device_code, defect_name, defect_at, ticket=None):
     config = load_config()
-    access_token = get_access_token(config)
-    results = []
     content = f"检测到缺陷 {defect_name}，请确认是否需要停机"
     alert_time = defect_at or now_text()
+    return send_to_selected_recipients(
+        config,
+        device_code,
+        content,
+        alert_time,
+        ticket,
+    )
 
-    for openid in config[WECHAT_OPENIDS]:
-        results.append(
-            send_template_message(
-                config,
-                access_token,
-                openid,
-                device_code,
-                content,
-                alert_time,
-                ticket,
-            )
+
+def send_to_selected_recipients(
+    config,
+    device_code,
+    content,
+    message_time,
+    ticket=None,
+):
+    recipients = selected_recipients(config)
+    if config.get(WECHAT_ENABLED) is not True:
+        return {
+            "ok": True,
+            "skipped": True,
+            "reason": "official account sending is disabled",
+            "recipients": len(recipients),
+            "sent": 0,
+        }
+
+    payloads = [
+        template_payload(
+            config,
+            openid,
+            device_code,
+            content,
+            message_time,
+            ticket,
         )
+        for openid in recipients
+    ]
+    if config.get(WECHAT_DRY_RUN, True) is not False:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "recipients": len(recipients),
+            "sent": 0,
+            "payloads": payloads,
+        }
 
+    access_token = get_access_token(config)
+    results = [send_template_message(access_token, payload) for payload in payloads]
     return {
-        "ok": True,
-        "sent": len(results),
+        "ok": all(result.get("errcode", 0) == 0 for result in results),
+        "recipients": len(recipients),
+        "sent": sum(result.get("errcode", 0) == 0 for result in results),
         "results": results,
     }
 
 
-def send_template_message(
+def template_payload(
     config,
-    access_token,
     openid,
     device_code,
     content,
     message_time,
     ticket=None,
 ):
-    payload = {
+    return {
         "touser": openid,
         "template_id": config[WECHAT_TEMPLATE_ID],
         "url": message_url(config, device_code, ticket),
@@ -112,8 +135,39 @@ def send_template_message(
             "time": {"value": message_time},
         },
     }
+
+
+def send_template_message(access_token, payload):
     url = f"{TEMPLATE_MESSAGE_URL}?access_token={access_token}"
     return post_json(url, payload)
+
+
+def selected_recipients(config):
+    recipients = config.get(WECHAT_OPENIDS)
+    if not isinstance(recipients, list) or not recipients:
+        raise ValueError("wechat.openids must contain at least one selected OpenID")
+    if any(not isinstance(item, str) or not item.strip() for item in recipients):
+        raise ValueError("wechat.openids contains an invalid OpenID")
+
+    recipients = [item.strip() for item in recipients]
+    if len(set(recipients)) != len(recipients):
+        raise ValueError("wechat.openids contains duplicate OpenIDs")
+    if any(item.lower() in {"all", "*"} for item in recipients):
+        raise ValueError("broadcast recipients are not allowed")
+
+    max_recipients = config.get(WECHAT_MAX_RECIPIENTS, DEFAULT_MAX_RECIPIENTS)
+    if not isinstance(max_recipients, int) or isinstance(max_recipients, bool):
+        raise ValueError("wechat.max_recipients must be an integer")
+    if not 1 <= max_recipients <= HARD_RECIPIENT_LIMIT:
+        raise ValueError(
+            f"wechat.max_recipients must be between 1 and {HARD_RECIPIENT_LIMIT}"
+        )
+    if len(recipients) > max_recipients:
+        raise ValueError(
+            f"refusing to send to {len(recipients)} recipients; "
+            f"configured maximum is {max_recipients}"
+        )
+    return recipients
 
 
 def message_url(config, device_code, ticket=None):

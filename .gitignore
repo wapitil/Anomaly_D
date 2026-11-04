@@ -6,3 +6,6 @@ data/
 .vscode/
 wechat_config.json
 .env
+.DS_Store
+.workbuddy/
+密钥.md

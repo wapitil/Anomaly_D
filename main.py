@@ -372,7 +372,9 @@ def check_customer(credentials):
         )
 
 
-def check_customer_or_ticket(request, credentials, device_code=None, allow_closed=False):
+def check_customer_or_ticket(
+    request, credentials, device_code=None, allow_closed=False
+):
     ticket = check_ticket_from_query(request, device_code, allow_closed)
     if ticket:
         return ticket
@@ -411,7 +413,9 @@ def check_ticket_from_query(request, device_code=None, allow_closed=False):
         raise HTTPException(status_code=403, detail="ticket device mismatch")
     if device_code and device_code != row[0]:
         raise HTTPException(status_code=403, detail="ticket device mismatch")
-    ticket_closed = row[3] or row[4] != STATUS_DEFECT or row[5] != row[1] or row[6] != row[2]
+    ticket_closed = (
+        row[3] or row[4] != STATUS_DEFECT or row[5] != row[1] or row[6] != row[2]
+    )
     if ticket_closed and not allow_closed:
         raise HTTPException(status_code=401, detail="wechat ticket is no longer active")
 

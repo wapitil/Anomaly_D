@@ -63,6 +63,31 @@ docker compose logs -f monitor
 https://defectcenter.getnet.store
 ```
 
+## 服务号指定用户发送保护
+
+服务号模板消息每次请求必须指定一个 `touser`，项目不会调用群发接口，也不会
+自动读取全部关注者。复制 `wechat_config.example.json` 为
+`wechat_config.json` 后，只把明确选择的用户 OpenID 放入 `openids`。
+
+发送保护分三步解除：
+
+```json
+{
+  "enabled": false,
+  "dry_run": true,
+  "max_recipients": 1,
+  "openids": ["唯一测试用户OpenID"]
+}
+```
+
+1. `enabled=false`：完全不发送。
+2. `enabled=true, dry_run=true`：只生成请求体，不调用微信。
+3. 核对 `touser` 后设置 `dry_run=false`：只向 `openids` 中的用户发送。
+
+接收人数超过 `max_recipients` 会直接报错；代码还禁止使用 `*` 或 `all` 作为
+接收人。公司服务号的正式模板字段可能与测试号不同，拿到正式模板后必须同步
+调整 `wechat_demo.py` 中的 `data` 字段。
+
 ## RDK 登记请求
 
 ```http

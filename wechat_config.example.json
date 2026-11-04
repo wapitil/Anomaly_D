@@ -1,0 +1,15 @@
+{
+  "wechat": {
+    "app_id": "公司服务号AppID",
+    "app_secret": "仅供结构示例，正式密钥应改用环境变量或密钥管理服务",
+    "token": "仅接收微信回调时使用",
+    "template_id": "公司服务号模板ID",
+    "page_url": "https://defectcenter.getnet.store",
+    "enabled": false,
+    "dry_run": true,
+    "max_recipients": 1,
+    "openids": [
+      "唯一指定测试用户在公司服务号下的OpenID"
+    ]
+  }
+}
