@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>设备瑕疵历史记录</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background: #f5f5f5;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+            overflow: hidden;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 24px 32px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .header .nav {
+            display: flex;
+            gap: 12px;
+        }
+
+        .header .nav a {
+            color: white;
+            text-decoration: none;
+            padding: 8px 16px;
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 4px;
+            font-size: 14px;
+            transition: background 0.2s;
+        }
+
+        .header .nav a:hover {
+            background: rgba(255, 255, 255, 0.3);
+        }
+
+        .header h1 {
+            font-size: 24px;
+            font-weight: 600;
+        }
+
+        .header .stats {
+            margin-top: 12px;
+            font-size: 14px;
+            opacity: 0.9;
+        }
+
+        .filters {
+            padding: 20px 32px;
+            background: #fafafa;
+            border-bottom: 1px solid #e0e0e0;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 16px;
+            align-items: center;
+        }
+
+        .filter-group {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .filter-group label {
+            font-size: 14px;
+            color: #555;
+            font-weight: 500;
+        }
+
+        .filter-group input {
+            padding: 8px 12px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+            min-width: 150px;
+        }
+
+        .filter-group input:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+
+        .btn {
+            padding: 8px 16px;
+            border: none;
+            border-radius: 4px;
+            font-size: 14px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .btn-primary {
+            background: #667eea;
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: #5568d3;
+        }
+
+        .btn-secondary {
+            background: #e0e0e0;
+            color: #333;
+        }
+
+        .btn-secondary:hover {
+            background: #d0d0d0;
+        }
+
+        .records-container {
+            padding: 32px;
+        }
+
+        .record-card {
+            display: flex;
+            background: #fff;
+            border: 1px solid #e0e0e0;
+            border-radius: 8px;
+            margin-bottom: 16px;
+            overflow: hidden;
+            transition: box-shadow 0.2s;
+        }
+
+        .record-card:hover {
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+        }
+
+        .record-image {
+            width: 200px;
+            flex-shrink: 0;
+            background: #f5f5f5;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+
+        .record-image img {
+            max-width: 100%;
+            max-height: 200px;
+            object-fit: contain;
+            cursor: pointer;
+            transition: transform 0.2s;
+        }
+
+        .record-image img:hover {
+            transform: scale(1.05);
+        }
+
+        /* 图片放大模态框 */
+        .image-modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            z-index: 1000;
+            justify-content: center;
+            align-items: center;
+            animation: fadeIn 0.2s ease-out;
+        }
+
+        .image-modal.active {
+            display: flex;
+        }
+
+        .image-modal img {
+            max-width: 90%;
+            max-height: 90%;
+            object-fit: contain;
+            border-radius: 4px;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+        }
+
+        .image-modal .close {
+            position: absolute;
+            top: 20px;
+            right: 30px;
+            color: white;
+            font-size: 40px;
+            font-weight: bold;
+            cursor: pointer;
+            user-select: none;
+            transition: color 0.2s;
+        }
+
+        .image-modal .close:hover {
+            color: #667eea;
+        }
+
+        .image-modal .info {
+            position: absolute;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: white;
+            font-size: 14px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px 20px;
+            border-radius: 20px;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+
+        .record-image .placeholder {
+            color: #999;
+            font-size: 14px;
+        }
+
+        .record-content {
+            flex: 1;
+            padding: 16px 20px;
+        }
+
+        .record-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: 12px;
+        }
+
+        .record-device {
+            font-size: 14px;
+            color: #666;
+        }
+
+        .record-time {
+            font-size: 12px;
+            color: #999;
+        }
+
+        .record-defect-name {
+            font-size: 18px;
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 8px;
+        }
+
+        .record-severity {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: 500;
+        }
+
+        .severity-low {
+            background: #e8f5e9;
+            color: #2e7d32;
+        }
+
+        .severity-medium {
+            background: #fff3e0;
+            color: #f57c00;
+        }
+
+        .severity-high {
+            background: #ffebee;
+            color: #c62828;
+        }
+
+        .pagination {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 16px;
+            padding: 20px 32px;
+            border-top: 1px solid #e0e0e0;
+        }
+
+        .pagination button {
+            padding: 8px 16px;
+            border: 1px solid #ddd;
+            background: white;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+
+        .pagination button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .pagination button:not(:disabled):hover {
+            background: #f5f5f5;
+        }
+
+        .pagination .page-info {
+            font-size: 14px;
+            color: #555;
+        }
+
+        .pagination .page-jump {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .pagination .page-jump input {
+            width: 60px;
+            padding: 8px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            text-align: center;
+            font-size: 14px;
+        }
+
+        .pagination .page-jump input:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+
+        .pagination .page-jump button {
+            padding: 8px 16px;
+            border: 1px solid #ddd;
+            background: white;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+
+        .pagination .page-jump button:not(:disabled):hover {
+            background: #f5f5f5;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 60px 32px;
+            color: #999;
+        }
+
+        .loading:after {
+            content: "...";
+            animation: dots 1.5s steps(4, end) infinite;
+        }
+
+        @keyframes dots {
+            0%, 20% { content: "."; }
+            40% { content: ".."; }
+            60%, 100% { content: "..."; }
+        }
+
+        .no-data {
+            text-align: center;
+            padding: 60px 32px;
+            color: #999;
+        }
+
+        .no-data .icon {
+            font-size: 48px;
+            margin-bottom: 16px;
+        }
+
+        .error {
+            background: #ffebee;
+            color: #c62828;
+            padding: 12px 20px;
+            margin: 20px 32px;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+
+        @media (max-width: 768px) {
+            .filters {
+                flex-direction: column;
+                align-items: stretch;
+            }
+
+            .filter-group {
+                flex-direction: column;
+                align-items: stretch;
+            }
+
+            .filter-group input {
+                min-width: auto;
+            }
+
+            .record-card {
+                flex-direction: column;
+            }
+
+            .record-image {
+                width: 100%;
+                height: 200px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>设备瑕疵历史记录</h1>
+            <div class="nav">
+                <a href="/static/review-list.html">待审核列表</a>
+                <a href="/static/history.html">历史记录</a>
+                <a href="/static/statistics.html">统计分析</a>
+            </div>
+        </div>
+        <div class="header" style="background: #f5f5f5; color: #333; padding: 12px 32px; display: block;">
+            <div class="stats" id="stats">加载中...</div>
+        </div>
+
+        <div class="filters">
+            <div class="filter-group">
+                <label for="deviceID">设备ID</label>
+                <input type="text" id="deviceID" placeholder="输入设备ID">
+            </div>
+            <div class="filter-group">
+                <label for="startTime">开始时间</label>
+                <input type="datetime-local" id="startTime">
+            </div>
+            <div class="filter-group">
+                <label for="endTime">结束时间</label>
+                <input type="datetime-local" id="endTime">
+            </div>
+            <div class="filter-group">
+                <button class="btn btn-primary" onclick="loadRecords()">查询</button>
+                <button class="btn btn-secondary" onclick="resetFilters()">重置</button>
+            </div>
+        </div>
+
+        <div class="records-container" id="recordsContainer">
+            <div class="loading">正在加载</div>
+        </div>
+
+        <div class="pagination" id="pagination" style="display: none;">
+            <button onclick="prevPage()" id="prevBtn">上一页</button>
+            <span class="page-info" id="pageInfo">第 1 页 / 共 1 页</span>
+            <button onclick="nextPage()" id="nextBtn">下一页</button>
+            <div class="page-jump">
+                <input type="number" id="jumpPageInput" min="1" placeholder="页码" onkeypress="handleJumpKeyPress(event)">
+                <button onclick="jumpToPage()">跳转</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 图片放大模态框 -->
+    <div class="image-modal" id="imageModal" onclick="closeImageModal()">
+        <span class="close">&times;</span>
+        <img id="modalImage" src="" alt="放大图片">
+        <div class="info" id="modalInfo"></div>
+    </div>
+
+    <script>
+        let currentPage = 1;
+        let totalPages = 1;
+        let totalRecords = 0;
+        const pageSize = 10;
+
+        async function loadRecords() {
+            const deviceID = document.getElementById('deviceID').value;
+            const startTime = document.getElementById('startTime').value;
+            const endTime = document.getElementById('endTime').value;
+
+            const params = new URLSearchParams({
+                page: currentPage,
+                pageSize: pageSize
+            });
+
+            if (deviceID) params.append('deviceID', deviceID);
+            if (startTime) params.append('startTime', startTime.replace('T', ' '));
+            if (endTime) params.append('endTime', endTime.replace('T', ' '));
+
+            const container = document.getElementById('recordsContainer');
+            container.innerHTML = '<div class="loading">正在加载</div>';
+
+            try {
+                const response = await fetch(`/api/defects/history?${params}`);
+                const result = await response.json();
+
+                if (result.code === 0) {
+                    totalRecords = result.data.total;
+                    totalPages = Math.ceil(totalRecords / pageSize) || 1;
+
+                    document.getElementById('stats').textContent =
+                        `共 ${totalRecords} 条记录`;
+
+                    // 调试：在控制台输出第一条记录
+                    if (result.data.records.length > 0) {
+                        console.log('第一条记录数据:', result.data.records[0]);
+                    }
+
+                    if (result.data.records.length === 0) {
+                        container.innerHTML = `
+                            <div class="no-data">
+                                <div class="icon">📋</div>
+                                <div>暂无数据</div>
+                            </div>
+                        `;
+                    } else {
+                        renderRecords(result.data.records);
+                    }
+                    updatePagination();
+                } else {
+                    container.innerHTML = `<div class="error">加载失败: ${result.message}</div>`;
+                }
+            } catch (error) {
+                container.innerHTML = `<div class="error">加载失败: ${error.message}</div>`;
+            }
+        }
+
+        function renderRecords(records) {
+            const container = document.getElementById('recordsContainer');
+            container.innerHTML = records.map(record => {
+                const severityClass = `severity-${(record.severity || 'medium').toLowerCase()}`;
+                const severityLabel = {
+                    'low': '低',
+                    'medium': '中',
+                    'high': '高'
+                }[record.severity] || '中';
+
+                // 获取图片URL，兼容多种字段名
+                const imageUrl = record.imageUrl || record.image_url || '';
+                const imageHtml = imageUrl
+                    ? `<img src="${imageUrl}" alt="瑕疵图片" onclick="openImageModal('${imageUrl}', '${record.defectName || '未知瑕疵'}', '${record.deviceID || '未知'}')" onerror="this.parentElement.innerHTML='<span class=placeholder>图片加载失败</span>'">`
+                    : '<span class="placeholder">无图片</span>';
+
+                return `
+                    <div class="record-card">
+                        <div class="record-image">${imageHtml}</div>
+                        <div class="record-content">
+                            <div class="record-header">
+                                <span class="record-device">设备: ${record.deviceID || record.device_id || '未知'}</span>
+                                <span class="record-time">${record.time || record.timestamp || '未知时间'}</span>
+                            </div>
+                            <div class="record-defect-name">${record.defectName || record.defect_name || '未知瑕疵'}</div>
+                            <span class="record-severity ${severityClass}">严重程度: ${severityLabel}</span>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function updatePagination() {
+            const pagination = document.getElementById('pagination');
+            const prevBtn = document.getElementById('prevBtn');
+            const nextBtn = document.getElementById('nextBtn');
+            const pageInfo = document.getElementById('pageInfo');
+            const jumpInput = document.getElementById('jumpPageInput');
+
+            if (totalRecords === 0) {
+                pagination.style.display = 'none';
+                return;
+            }
+
+            pagination.style.display = 'flex';
+            prevBtn.disabled = currentPage <= 1;
+            nextBtn.disabled = currentPage >= totalPages;
+            pageInfo.textContent = `第 ${currentPage} 页 / 共 ${totalPages} 页`;
+            jumpInput.max = totalPages;
+            jumpInput.value = '';
+        }
+
+        function prevPage() {
+            if (currentPage > 1) {
+                currentPage--;
+                loadRecords();
+            }
+        }
+
+        function nextPage() {
+            if (currentPage < totalPages) {
+                currentPage++;
+                loadRecords();
+            }
+        }
+
+        function jumpToPage() {
+            const jumpInput = document.getElementById('jumpPageInput');
+            const targetPage = parseInt(jumpInput.value);
+
+            if (isNaN(targetPage) || targetPage < 1 || targetPage > totalPages) {
+                alert(`请输入有效的页码 (1-${totalPages})`);
+                return;
+            }
+
+            currentPage = targetPage;
+            loadRecords();
+        }
+
+        function handleJumpKeyPress(event) {
+            if (event.key === 'Enter') {
+                jumpToPage();
+            }
+        }
+
+        function resetFilters() {
+            document.getElementById('deviceID').value = '';
+            document.getElementById('startTime').value = '';
+            document.getElementById('endTime').value = '';
+            currentPage = 1;
+            loadRecords();
+        }
+
+        function openImageModal(imageUrl, defectName, deviceID) {
+            const modal = document.getElementById('imageModal');
+            const modalImage = document.getElementById('modalImage');
+            const modalInfo = document.getElementById('modalInfo');
+
+            modalImage.src = imageUrl;
+            modalInfo.textContent = `${deviceID} - ${defectName}`;
+            modal.classList.add('active');
+            document.body.style.overflow = 'hidden'; // 防止背景滚动
+        }
+
+        function closeImageModal() {
+            const modal = document.getElementById('imageModal');
+            modal.classList.remove('active');
+            document.body.style.overflow = ''; // 恢复滚动
+        }
+
+        // ESC键关闭模态框
+        document.addEventListener('keydown', function(event) {
+            if (event.key === 'Escape') {
+                closeImageModal();
+            }
+        });
+
+        // 页面加载时获取数据
+        loadRecords();
+    </script>
+</body>
+</html>

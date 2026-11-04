@@ -5,17 +5,17 @@
 ## 生产入口
 
 ```bash
-cd /app/huahong/20260601_pipeline
-python3 main.py
+cd /app/huahong/20260601_pipeline   # 仓库根
+python3 rdk/main.py
 ```
 
-`main.py` 是唯一生产入口。它启动本地 RDK Server、监听 GPIO 事件，并协调学习、检测、报警和图片归档。生产运行时不要同时启动摄像头预览、拍照工具或独立 RDK Server，它们会占用相同的摄像头、GPIO 或端口。
+`rdk/main.py` 是唯一生产入口。它启动本地 RDK Server、监听 GPIO 事件，并协调学习、检测、报警和图片归档。生产运行时不要同时启动摄像头预览、拍照工具或独立 RDK Server，它们会占用相同的摄像头、GPIO 或端口。
 
 ## 子模块
 
 | 路径 | 用途 | 重点 |
 | --- | --- | --- |
-| `vision/` | 布面识别、BPU 特征提取、学习建库和异常检测 | 生产视觉算法，详见 `vision/README.md` |
+| `core/vision/`（仓库根） | 布面识别、BPU 特征提取、学习建库和异常检测 | 与 PC 侧训练共用，详见 `core/vision/README.md` |
 | `hardware/` | GPIO 输入监听、报警继电器和三色灯 | 所有引脚使用 BOARD 编号 |
 | `rdk_server/` | 本地状态、设备登记、异常上报、总服务端命令轮询 | 生产时由 `main.py` 在同一进程启动 |
 | `data/` | 学习数据、检查图片和异常归档 | 目录名称直接说明数据用途 |
@@ -23,7 +23,7 @@ python3 main.py
 | `camera/` | 摄像头预览和独立采集 | 仅用于现场调试和校准数据采集 |
 | `tools/` | 日常联调菜单 | 已移除完成使命的一次性算法测试脚本 |
 | `scripts/` | systemd 开机自启安装和卸载 | 部署时使用 |
-| `docs/` | 跨模块部署说明和示例图片 | 开机自启见 `docs/autostart.md` |
+| `docs/` | 板端部署说明和示例图片 | 开机自启见 `rdk/docs/autostart.md` |
 
 `archives/` 是历史手工备份，不被任何生产代码读取。部署新设备时不要复制该目录。
 
@@ -74,7 +74,7 @@ data/
 ## 日常联调
 
 ```bash
-python3 tools/run_tools.py
+python3 rdk/tools/run_tools.py
 ```
 
 菜单可启动相机预览、独立采图、临时 RDK Server、测试异常上报和状态检查。生产主程序启动前应退出菜单。
@@ -84,7 +84,7 @@ python3 tools/run_tools.py
 BPU C++ 提取器需要编译时运行：
 
 ```bash
-bash vision/build_extractor.sh
+bash pc/training/build_extractor.sh
 ```
 
 开机自启安装方法见 `docs/autostart.md`。

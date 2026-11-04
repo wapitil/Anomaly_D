@@ -5,7 +5,7 @@ from statistics import median
 
 import cv2
 
-from vision.fabric import (
+from core.vision.fabric import (
     DEFAULT_COLOR_THRESHOLD,
     DEFAULT_FABRIC_POINTS,
     choose_fabric_reference_colors,
@@ -14,7 +14,7 @@ from vision.fabric import (
     make_output_pair,
     sample_fabric_colors,
 )
-from vision.patchcore import PATCH_COUNT, make_valid_patch_grid
+from core.vision.patchcore import PATCH_COUNT, make_valid_patch_grid
 
 logger = logging.getLogger(__name__)
 CAPTURE_INTERVAL = 0.5

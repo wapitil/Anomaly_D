@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>待审核列表 - 瑕疵检测系统</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Microsoft YaHei', Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        .header {
+            background: white;
+            padding: 20px 30px;
+            border-radius: 12px;
+            margin-bottom: 20px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .header h1 {
+            color: #333;
+            font-size: 24px;
+        }
+
+        .header .stats {
+            color: #666;
+            font-size: 14px;
+        }
+
+        .nav-links {
+            display: flex;
+            gap: 15px;
+        }
+
+        .nav-links a {
+            padding: 8px 16px;
+            border-radius: 6px;
+            text-decoration: none;
+            font-size: 14px;
+            transition: all 0.2s;
+        }
+
+        .nav-links a.primary {
+            background: #667eea;
+            color: white;
+        }
+
+        .nav-links a.primary:hover {
+            background: #5568d3;
+        }
+
+        .nav-links a.secondary {
+            background: #f0f0f0;
+            color: #333;
+        }
+
+        .nav-links a.secondary:hover {
+            background: #e0e0e0;
+        }
+
+        .filters {
+            background: white;
+            padding: 20px 30px;
+            border-radius: 12px;
+            margin-bottom: 20px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            display: flex;
+            gap: 15px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .filter-group {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .filter-group label {
+            font-size: 14px;
+            color: #555;
+        }
+
+        .filter-group select,
+        .filter-group input {
+            padding: 8px 12px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 14px;
+        }
+
+        .btn {
+            padding: 8px 16px;
+            border: none;
+            border-radius: 6px;
+            font-size: 14px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .btn-primary {
+            background: #667eea;
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: #5568d3;
+        }
+
+        .records-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+            gap: 20px;
+        }
+
+        .record-card {
+            background: white;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .record-card:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 8px 16px rgba(0, 0, 0, 0.15);
+        }
+
+        .record-image {
+            width: 100%;
+            height: 200px;
+            background: #f5f5f5;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+
+        .record-image img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .record-image .placeholder {
+            color: #999;
+        }
+
+        .record-content {
+            padding: 15px 20px;
+        }
+
+        .record-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+
+        .device-id {
+            font-size: 13px;
+            color: #666;
+            background: #f0f0f0;
+            padding: 4px 10px;
+            border-radius: 4px;
+        }
+
+        .timestamp {
+            font-size: 12px;
+            color: #999;
+        }
+
+        .defect-name {
+            font-size: 18px;
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 10px;
+        }
+
+        .severity {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: 500;
+        }
+
+        .severity-low {
+            background: #e8f5e9;
+            color: #2e7d32;
+        }
+
+        .severity-medium {
+            background: #fff3e0;
+            color: #f57c00;
+        }
+
+        .severity-high {
+            background: #ffebee;
+            color: #c62828;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 60px;
+            color: white;
+            font-size: 18px;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 80px 20px;
+            color: white;
+        }
+
+        .empty-state svg {
+            width: 100px;
+            height: 100px;
+            margin-bottom: 20px;
+            opacity: 0.5;
+        }
+
+        .empty-state h3 {
+            font-size: 24px;
+            margin-bottom: 10px;
+        }
+
+        .empty-state p {
+            font-size: 16px;
+            opacity: 0.8;
+        }
+
+        @media (max-width: 768px) {
+            .records-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div>
+                <h1>待审核列表</h1>
+                <div class="stats" id="stats">加载中...</div>
+            </div>
+            <div class="nav-links">
+                <a href="/static/review.html" class="primary">顺序审核</a>
+                <a href="/static/history.html" class="secondary">历史记录</a>
+                <a href="/static/statistics.html" class="secondary">统计分析</a>
+            </div>
+        </div>
+
+        <div class="filters">
+            <div class="filter-group">
+                <label>设备:</label>
+                <select id="deviceFilter">
+                    <option value="">全部</option>
+                </select>
+            </div>
+            <div class="filter-group">
+                <label>严重程度:</label>
+                <select id="severityFilter">
+                    <option value="">全部</option>
+                    <option value="high">高</option>
+                    <option value="medium">中</option>
+                    <option value="low">低</option>
+                </select>
+            </div>
+            <div class="filter-group">
+                <button class="btn btn-primary" onclick="loadRecords()">刷新</button>
+            </div>
+        </div>
+
+        <div id="content">
+            <div class="loading">加载中...</div>
+        </div>
+    </div>
+
+    <script>
+        let allRecords = [];
+
+        async function loadRecords() {
+            const content = document.getElementById('content');
+            content.innerHTML = '<div class="loading">加载中...</div>';
+
+            try {
+                const response = await fetch('/api/review/pending?limit=100');
+                const result = await response.json();
+
+                if (result.code === 0) {
+                    allRecords = result.data.records;
+
+                    // 更新设备筛选器
+                    updateDeviceFilter();
+
+                    // 更新统计
+                    document.getElementById('stats').textContent =
+                        `共 ${allRecords.length} 条待审核记录`;
+
+                    if (allRecords.length === 0) {
+                        content.innerHTML = `
+                            <div class="empty-state">
+                                <svg viewBox="0 0 24 24" fill="currentColor">
+                                    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
+                                </svg>
+                                <h3>暂无待审核记录</h3>
+                                <p>所有记录都已审核完毕</p>
+                            </div>
+                        `;
+                    } else {
+                        renderRecords();
+                    }
+                } else {
+                    content.innerHTML = `<div class="empty-state"><h3>加载失败</h3><p>${result.message}</p></div>`;
+                }
+            } catch (error) {
+                content.innerHTML = `<div class="empty-state"><h3>加载失败</h3><p>${error.message}</p></div>`;
+            }
+        }
+
+        function updateDeviceFilter() {
+            const devices = [...new Set(allRecords.map(r => r.deviceID))].sort();
+            const select = document.getElementById('deviceFilter');
+            const currentValue = select.value;
+
+            select.innerHTML = '<option value="">全部</option>';
+            devices.forEach(device => {
+                const option = document.createElement('option');
+                option.value = device;
+                option.textContent = device;
+                select.appendChild(option);
+            });
+
+            select.value = currentValue;
+        }
+
+        function renderRecords() {
+            const deviceFilter = document.getElementById('deviceFilter').value;
+            const severityFilter = document.getElementById('severityFilter').value;
+
+            let filtered = allRecords;
+
+            if (deviceFilter) {
+                filtered = filtered.filter(r => r.deviceID === deviceFilter);
+            }
+
+            if (severityFilter) {
+                filtered = filtered.filter(r => r.severity === severityFilter);
+            }
+
+            const content = document.getElementById('content');
+
+            if (filtered.length === 0) {
+                content.innerHTML = `
+                    <div class="empty-state">
+                        <svg viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
+                        </svg>
+                        <h3>没有匹配的记录</h3>
+                        <p>请调整筛选条件</p>
+                    </div>
+                `;
+                return;
+            }
+
+            content.innerHTML = `<div class="records-grid">${filtered.map(record => {
+                const severityClass = `severity-${record.severity || 'medium'}`;
+                const severityLabel = {
+                    'low': '低',
+                    'medium': '中',
+                    'high': '高'
+                }[record.severity] || '中';
+
+                const imageHtml = record.imageUrl
+                    ? `<img src="${record.imageUrl}" alt="瑕疵图片" loading="lazy">`
+                    : '<span class="placeholder">无图片</span>';
+
+                return `
+                    <div class="record-card" onclick="openReview(${record.id})">
+                        <div class="record-image">${imageHtml}</div>
+                        <div class="record-content">
+                            <div class="record-header">
+                                <span class="device-id">${record.deviceID}</span>
+                                <span class="timestamp">${formatTimestamp(record.timestamp)}</span>
+                            </div>
+                            <div class="defect-name">${record.defectName}</div>
+                            <span class="severity ${severityClass}">${severityLabel}</span>
+                        </div>
+                    </div>
+                `;
+            }).join('')}</div>`;
+        }
+
+        function openReview(recordId) {
+            window.location.href = `/static/review.html?id=${recordId}`;
+        }
+
+        function formatTimestamp(timestamp) {
+            if (!timestamp) return '未知时间';
+            const date = new Date(timestamp);
+            return date.toLocaleString('zh-CN', {
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit'
+            });
+        }
+
+        // 筛选器变化时重新渲染
+        document.getElementById('deviceFilter').addEventListener('change', renderRecords);
+        document.getElementById('severityFilter').addEventListener('change', renderRecords);
+
+        // 页面加载时获取数据
+        loadRecords();
+    </script>
+</body>
+</html>

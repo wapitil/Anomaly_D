@@ -1,106 +1,54 @@
-# Anomaly_D 主服务器
+# Anomaly_D
 
-主服务器接收 RDK 上报，保存设备状态和缺陷图片，并提供客户处理页面。
+布面瑕疵检测系统。代码按**跑在哪台机器上**分目录，一个分支（`main`）维护全部代码。
 
-## 设备身份
+## 目录
 
-每台 RDK 使用硬件序列号作为唯一身份，不再生成 `device-0001` 这类编号。
+| 目录 | 跑在哪 | 职责 |
+| --- | --- | --- |
+| `rdk/` | 产线 RDK 板 | 采集布面图像、PatchCore 异常检测、硬件报警、停机/复机、向总服务器上报 |
+| `core/vision/` | 两边共用 | 算法核心：布面掩膜、PatchCore 特征库、BPU 特征提取、检测器、学习录制 |
+| `pc/monitor/` | 云主机 | 总服务器（用户口中的 "PC"）：设备状态汇总、微信模板消息报警、手机端缺陷确认页 |
+| `pc/training/` | 开发机 | 特征提取器编译脚本；训练入口见该目录 README |
+| `cloud/` | 云主机 | 中转网页服务：接收瑕疵上报、WebSocket 推七寸屏、历史/审核/统计页面 |
+| `tests/` | 任意 | 单元测试与示例图片（`tests/assets/`） |
 
-运行流程：
+## 两条数据链路
 
-```text
-RDK 读取硬件序列号
-  -> 向主服务器登记
-  -> 主服务器按序列号查询或创建记录
-  -> 返回 device_token
-  -> RDK 保存 token 并开始上报
+**报警确认链路**（`rdk` → `pc/monitor`）
+
+```
+rdk 检出缺陷 -> POST /api/device-reports -> 存状态 + 存图
+             -> 生成 wechat ticket -> 服务号模板消息（链接带 device + ticket）
+             -> 客户手机点开 / 页面 -> 停机 / 误报 / 恢复运行 -> 板端轮询指令执行
 ```
 
-现有接口继续使用 `device_code` 字段以保持兼容，但它的值就是硬件序列号。
+**现场显示链路**（摄像头 → `cloud`）
 
-RDK 每次启动都会重新登记：
-
-- 数据库正常时，主服务器复用原设备和原 token。
-- `app.db` 被删除并重建时，主服务器按同一序列号重新创建设备并返回新 token。
-- RDK 会保存新 token，后续上报可以自动恢复。
-
-## 数据
-
-```text
-data/app.db          主数据库
-data/backups/        最近 10 份数据库备份
-data/defect_images/  缺陷图片
+```
+摄像头/板端 -> POST /api/defect -> MySQL 落库 + 离线队列
+            -> WebSocket 推七寸屏 -> 网页端历史查询 / 人工审核 / 统计
 ```
 
-主服务器启动时会自动备份数据库。只误删 `data/app.db` 时，重新启动会从最近一份备份恢复。
-
-不要删除整个 `data/` 目录，因为数据库、备份和缺陷图片都在里面。
-
-## 运行
-
-服务器使用 Docker Compose：
+## 启动
 
 ```bash
-cd /home/wapiti/Anomaly_D
-docker compose up -d --build
+# 总服务器（含手机端页面）http://127.0.0.1:8000
+cd pc/monitor && python main.py
+
+# 中转网页服务（端口见 cloud/config.py）
+cd cloud && python main.py
+
+# 板端
+python3 rdk/main.py
 ```
 
-查看状态：
+## 分支说明
 
-```bash
-docker compose ps
-```
+`main` 由原来互不相干的两个分支合并而来：
 
-查看日志：
+- `Cloud_Main` → 现 `pc/monitor/` + `pc/training/`
+- `RDK_Main` → 现 `rdk/` + `core/vision/`
+- `cloud/` 的代码来自原先独立的本地仓库，其历史保存在远程分支 `cloud-legacy`
 
-```bash
-docker compose logs -f monitor
-```
-
-公网地址：
-
-```text
-https://defectcenter.getnet.store
-```
-
-## 服务号指定用户发送保护
-
-服务号模板消息每次请求必须指定一个 `touser`，项目不会调用群发接口，也不会
-自动读取全部关注者。复制 `wechat_config.example.json` 为
-`wechat_config.json` 后，只把明确选择的用户 OpenID 放入 `openids`。
-
-发送保护分三步解除：
-
-```json
-{
-  "enabled": false,
-  "dry_run": true,
-  "max_recipients": 1,
-  "openids": ["唯一测试用户OpenID"]
-}
-```
-
-1. `enabled=false`：完全不发送。
-2. `enabled=true, dry_run=true`：只生成请求体，不调用微信。
-3. 核对 `touser` 后设置 `dry_run=false`：只向 `openids` 中的用户发送。
-
-接收人数超过 `max_recipients` 会直接报错；代码还禁止使用 `*` 或 `all` 作为
-接收人。公司服务号的正式模板字段可能与测试号不同，拿到正式模板后必须同步
-调整 `wechat_demo.py` 中的 `data` 字段。
-
-## RDK 登记请求
-
-```http
-POST /api/device-register
-Content-Type: application/json
-```
-
-```json
-{
-  "hardware_serial": "308118a90a2d821a01daaac80000024",
-  "hostname": "rdk-device",
-  "local_port": 8001
-}
-```
-
-返回的 `device_token` 由 RDK 本地保存。后续状态上报、命令轮询和命令确认都使用硬件序列号加 token 认证。
+旧分支与 `backup/pre-restructure` 保留作回溯用，日常开发只看 `main`。

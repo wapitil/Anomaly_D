@@ -4,13 +4,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from vision.bpu import (
+from core.vision.bpu import (
     DEFAULT_MODEL_PATH,
     IMAGE_HEIGHT,
     IMAGE_WIDTH,
     BpuFeatureExtractor,
 )
-from vision.fabric import make_output_pair
+from core.vision.fabric import make_output_pair
 
 logger = logging.getLogger(__name__)
 

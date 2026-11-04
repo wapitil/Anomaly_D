@@ -8,11 +8,13 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT_ROOT))
+RDK_DIR = Path(__file__).resolve().parents[1]
+REPO_ROOT = RDK_DIR.parent
+sys.path.insert(0, str(RDK_DIR))
+sys.path.insert(0, str(REPO_ROOT))
 
 from hardware.device import START_PIN, STOP_PIN, cleanup_gpio, start_position_monitor
-from vision.fabric import prepare_camera_jpeg, warm_up_opencv
+from core.vision.fabric import prepare_camera_jpeg, warm_up_opencv
 
 JPEG_START = b"\xff\xd8"
 JPEG_END = b"\xff\xd9"

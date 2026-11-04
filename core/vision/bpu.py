@@ -9,9 +9,10 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_MODEL_PATH = PROJECT_ROOT / "models/resnet18_180_320_featuremap_accuracy.bin"
-DEFAULT_EXTRACTOR_PATH = PROJECT_ROOT / "vision/hb_feature_extractor"
+PACKAGE_DIR = Path(__file__).resolve().parent
+REPO_ROOT = PACKAGE_DIR.parents[1]
+DEFAULT_MODEL_PATH = REPO_ROOT / "rdk/models/resnet18_180_320_featuremap_accuracy.bin"
+DEFAULT_EXTRACTOR_PATH = PACKAGE_DIR / "hb_feature_extractor"
 IMAGE_WIDTH = 320
 IMAGE_HEIGHT = 180
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)

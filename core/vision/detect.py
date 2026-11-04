@@ -5,19 +5,19 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from vision.bpu import (
+from core.vision.bpu import (
     DEFAULT_MODEL_PATH,
     IMAGE_HEIGHT,
     IMAGE_WIDTH,
     BpuFeatureExtractor,
 )
-from vision.fabric import (
+from core.vision.fabric import (
     DEFAULT_COLOR_THRESHOLD,
     DEFAULT_FABRIC_POINTS,
     find_fabric_mask,
     make_output_pair,
 )
-from vision.patchcore import (
+from core.vision.patchcore import (
     PATCH_COLUMNS,
     PATCH_COUNT,
     PATCH_ROWS,
@@ -25,7 +25,7 @@ from vision.patchcore import (
     make_patch_embeddings,
     make_valid_patch_grid,
 )
-from vision.train import open_camera
+from core.vision.train import open_camera
 
 logger = logging.getLogger(__name__)
 DEFECT_NAME = "布面异常"
@@ -368,10 +368,11 @@ class VisionDetector:
 
 
 def main():
-    project_dir = Path(__file__).resolve().parents[1]
+    # 手动单帧检测冒烟入口：模型和数据都在 rdk/ 侧
+    rdk_dir = Path(__file__).resolve().parents[2] / "rdk"
     detector = VisionDetector(
-        memory_bank_path=project_dir / "models" / "current_memory_bank.npz",
-        anomaly_pending_dir=project_dir / "data" / "anomaly_images" / "待确认",
+        memory_bank_path=rdk_dir / "models" / "current_memory_bank.npz",
+        anomaly_pending_dir=rdk_dir / "data" / "anomaly_images" / "待确认",
     )
     detector.load()
     detector.open()
