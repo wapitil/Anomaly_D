@@ -21,7 +21,7 @@ python3 rdk/main.py
 | `data/` | 学习数据、检查图片和异常归档 | 目录名称直接说明数据用途 |
 | `models/` | 当前 normal bank、上一版 bank 和 BPU 模型 | 生产程序只依赖这里保留的三个文件 |
 | `camera/` | 摄像头预览和独立采集 | 仅用于现场调试和校准数据采集 |
-| `tools/` | 日常联调菜单 | 已移除完成使命的一次性算法测试脚本 |
+| `tools/` | 日常联调菜单和相机调试台 | 菜单见 `run_tools.py`，相机调试/录制/体检见 `tools/app.py` |
 | `scripts/` | systemd 开机自启安装和卸载 | 部署时使用 |
 | `docs/` | 板端部署说明和示例图片 | 开机自启见 `rdk/docs/autostart.md` |
 

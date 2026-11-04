@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark">
+<title>相机调试与录制</title>
+<style>
+  :root {
+    --shell: #24272c;        /* 机身 */
+    --shell-hi: #2b2f35;     /* 凸起表面：按钮、输入框 */
+    --shell-lo: #17191d;     /* 凹陷：页面底、日志内腔 */
+    --stage: #000;           /* 画面：纯黑，不干扰判读 */
+    --line: #383d45;
+    --line-soft: #2c3037;
+    --text: #e6e8eb;
+    --dim: #868d97;
+    --faint: #5a616b;
+    --rec: #ff453a;
+    --live: #2fd4a0;
+    --focus: #c9d1dc;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+
+  body {
+    margin: 0;
+    background: var(--shell-lo);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    font-size: 13px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ---------- 顶栏 ---------- */
+  .topbar { border-bottom: 1px solid var(--line-soft); }
+  .topbar-in {
+    max-width: 900px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 46px;
+    padding: 0 20px;
+  }
+  .glyph { width: 12px; height: 12px; color: var(--faint); flex: none; }
+  .brand { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .01em; }
+  .cfg {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--faint);
+    white-space: nowrap;
+  }
+  .cfg b { font-weight: 400; color: var(--dim); }
+
+  main { max-width: 900px; margin: 0 auto; padding: 18px 20px 36px; }
+
+  /* ---------- 机身 ---------- */
+  .deck {
+    background: var(--shell);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    overflow: hidden;
+    transition: box-shadow .2s;
+  }
+  .deck.is-recording { box-shadow: inset 0 0 0 1px rgba(255, 69, 58, .45); }
+
+  .deck-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+
+  /* 输入选择：监视器上的 A/B 键，选中项底部亮线 */
+  .switcher {
+    display: flex;
+    background: var(--shell-lo);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .sw {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--dim);
+    font-size: 12.5px;
+    padding: 7px 15px;
+    cursor: pointer;
+    transition: color .15s, background .15s;
+  }
+  .sw + .sw { border-left: 1px solid var(--line); }
+  .sw:hover { background: #262a30; color: var(--text); }
+  .sw.is-active {
+    color: var(--text);
+    background: var(--shell-hi);
+    box-shadow: inset 0 -1px 0 var(--text);
+  }
+  .sw:disabled { color: #5a616b; cursor: not-allowed; background: transparent; opacity: .8; }
+
+  .ch-state {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 11.5px;
+    color: var(--dim);
+    white-space: nowrap;
+  }
+  .lamp {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: #5f6670;
+    flex: none;
+    transition: background .18s, box-shadow .18s;
+  }
+  .lamp.live { background: var(--live); box-shadow: 0 0 0 3px rgba(47, 212, 160, .13); }
+  .lamp.rec  { background: var(--rec);  box-shadow: 0 0 0 3px rgba(255, 69, 58, .16); animation: pulse 1.4s ease-in-out infinite; }
+
+  /* ---------- 画面 ---------- */
+  .stage {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    background: var(--stage);
+    overflow: hidden;
+  }
+  .stage img {
+    width: 100%; height: 100%;
+    object-fit: contain;
+    display: none;
+  }
+  .stage img.show { display: block; }
+
+  .marks { position: absolute; inset: 14px; pointer-events: none; }
+  .marks i {
+    position: absolute;
+    width: 14px; height: 14px;
+    border: 1px solid rgba(230, 232, 235, .3);
+  }
+  .marks i:nth-child(1) { top: 0; left: 0; border-right: 0; border-bottom: 0; }
+  .marks i:nth-child(2) { top: 0; right: 0; border-left: 0; border-bottom: 0; }
+  .marks i:nth-child(3) { bottom: 0; left: 0; border-right: 0; border-top: 0; }
+  .marks i:nth-child(4) { bottom: 0; right: 0; border-left: 0; border-top: 0; }
+
+  .spec {
+    position: absolute;
+    top: 14px; left: 50%;
+    transform: translateX(-50%);
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: .04em;
+    color: rgba(230, 232, 235, .38);
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  .hint {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 40px;
+    text-align: center;
+    font-size: 12px;
+    line-height: 1.7;
+    color: #7d848e;
+  }
+  /* 录制时清空底层画面与提示，只留刻线和时间码 */
+  .stage:has(.rec-hud.show) .hint,
+  .stage:has(.rec-hud.show) img { display: none; }
+
+  .rec-hud {
+    position: absolute;
+    inset: 0;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+  }
+  .rec-hud.show { display: flex; }
+  .rec-hud .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: .16em;
+    color: var(--rec);
+  }
+  .rec-hud .tag i {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--rec);
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+  .tc {
+    font-family: var(--mono);
+    font-size: 38px;
+    line-height: 1;
+    letter-spacing: .03em;
+    color: #f2f4f6;
+    font-variant-numeric: tabular-nums;
+  }
+  .rec-hud .note { font-size: 11.5px; color: #565d67; }
+
+  @keyframes pulse { 50% { opacity: .18; } }
+
+  /* ---------- 控件 ---------- */
+  .controls {
+    display: grid;
+    gap: 10px;
+    padding: 13px 14px 15px;
+    border-top: 1px solid var(--line-soft);
+  }
+  .field { display: grid; gap: 6px; min-width: 0; }
+  .field label { font-size: 11.5px; color: var(--faint); }
+
+  select {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    appearance: none;
+    -webkit-appearance: none;
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 8px 30px 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    background-color: var(--shell-lo);
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='9' height='6' viewBox='0 0 9 6'><path d='M1 1l3.5 3.5L8 1' fill='none' stroke='%23868d97' stroke-width='1.2'/></svg>");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    color: var(--text);
+    text-overflow: ellipsis;
+  }
+  select:hover { border-color: #454b54; }
+  select:disabled { opacity: .4; cursor: not-allowed; }
+  select:disabled:hover { border-color: var(--line); }
+  select option { background: #1a1d21; color: var(--text); }
+
+  .btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+
+  button {
+    font: inherit;
+    font-size: 12.5px;
+    padding: 10px 8px;
+    border-radius: 3px;
+    border: 1px solid var(--line);
+    background: var(--shell-hi);
+    color: var(--text);
+    cursor: pointer;
+    text-align: center;
+    transition: background .12s, border-color .12s, color .12s;
+  }
+  button:hover { background: #333840; border-color: #474d57; }
+  button:active { background: #292d34; }
+  button:disabled {
+    opacity: .3;
+    cursor: not-allowed;
+    background: transparent;
+    border-color: var(--line-soft);
+  }
+  button:disabled:hover { background: transparent; border-color: var(--line-soft); }
+
+  /* 预览中：冷色描边，表示有一路信号在走 */
+  button.active {
+    background: rgba(47, 212, 160, .11);
+    border-color: rgba(47, 212, 160, .38);
+    color: var(--live);
+  }
+  button.active:hover { background: rgba(47, 212, 160, .16); }
+
+  /* 录制键：待机只有红边红字，按下后实心 —— 器材上的待机/激活逻辑 */
+  button.rec-btn {
+    background: transparent;
+    border-color: rgba(255, 69, 58, .34);
+    color: #ff7a72;
+  }
+  button.rec-btn:hover { background: rgba(255, 69, 58, .1); border-color: rgba(255, 69, 58, .5); }
+  button.rec-on {
+    background: var(--rec);
+    border-color: var(--rec);
+    color: #160a09;
+    font-weight: 600;
+  }
+  button.rec-on:hover { background: #ff5c52; border-color: #ff5c52; }
+
+  /* ---------- 底部 ---------- */
+  .footer {
+    margin-top: 14px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .footer p { margin: 0; flex: 1; min-width: 220px; font-size: 11.5px; color: var(--faint); }
+  button.save {
+    background: var(--shell-hi);
+    color: var(--text);
+    font-weight: 600;
+    padding: 10px 20px;
+  }
+
+  /* ---------- 日志 ---------- */
+  .logbox {
+    margin-top: 14px;
+    border: 1px solid var(--line-soft);
+    border-radius: 3px;
+    background: var(--shell-lo);
+    overflow: hidden;
+  }
+  .loghead {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 13px;
+    border-bottom: 1px solid var(--line-soft);
+    font-size: 11.5px;
+    color: var(--faint);
+  }
+  .linkbtn {
+    font: inherit;
+    font-size: 11px;
+    padding: 3px 8px;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--faint);
+  }
+  .linkbtn:hover { background: #22262b; border-color: var(--line-soft); color: var(--dim); }
+  .logbody {
+    max-height: 168px;
+    overflow-y: auto;
+    padding: 8px 13px 10px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.75;
+    color: var(--dim);
+    overflow-wrap: anywhere;
+  }
+  .logbody::-webkit-scrollbar { width: 8px; }
+  .logbody::-webkit-scrollbar-thumb { background: #32373e; border-radius: 4px; }
+  .logbody::-webkit-scrollbar-track { background: transparent; }
+  .logbody .line { display: flex; gap: 10px; }
+  .logbody .line > span { min-width: 0; }
+  .logbody .t { flex: none; color: #464d56; font-variant-numeric: tabular-nums; }
+  .logbody .ok { color: var(--live); }
+  .logbody .err { color: #ff7a72; }
+  .logbody .warn { color: #e3b341; }
+
+  /* ---------- 体检 ---------- */
+  .report { padding: 10px 13px 12px; }
+  .report .empty { margin: 0; font-size: 11.5px; line-height: 1.7; color: var(--faint); }
+  .verdict {
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .verdict p { margin: 0 0 3px; font-size: 12px; color: var(--text); }
+  .chk { padding: 7px 0 6px; }
+  .chk + .chk { border-top: 1px solid var(--line-soft); }
+  .chk-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text);
+  }
+  .chk-head::before {
+    content: "";
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--faint);
+    flex: none;
+  }
+  .chk.ok .chk-head::before { background: var(--live); }
+  .chk.warn .chk-head::before { background: #e8b23a; }
+  .chk.bad .chk-head::before { background: var(--rec); }
+  .chk-line {
+    font-family: var(--mono);
+    font-size: 11px;
+    line-height: 1.7;
+    color: var(--dim);
+    overflow-wrap: anywhere;
+  }
+  .chk.bad .chk-line { color: #c8a2a0; }
+
+  /* ---------- 可访问性 ---------- */
+  :focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+
+  @media (max-width: 560px) {
+    .topbar-in { padding: 0 14px; }
+    main { padding: 14px 12px 28px; }
+    .cfg { display: none; }
+    .deck-head { gap: 8px; padding: 9px 11px; }
+    .sw { padding: 7px 11px; font-size: 12px; }
+    .ch-state { font-size: 11px; }
+    .btns { gap: 6px; }
+    button { font-size: 12px; padding: 10px 4px; }
+    .tc { font-size: 30px; }
+    .spec { display: none; }
+    .footer p { flex: 1 1 100%; min-width: 0; }
+    button.save { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="topbar-in">
+    <svg class="glyph" viewBox="0 0 12 12" aria-hidden="true">
+      <path d="M1 4V1h3M8 1h3v3M11 8v3H8M4 11H1V8" fill="none" stroke="currentColor" stroke-width="1"/>
+    </svg>
+    <h1 class="brand">相机调试与录制</h1>
+    <span class="cfg">配置 <b>data/camera_tool/camera_config.json</b></span>
+  </div>
+</div>
+
+<main>
+  <div class="deck" id="deck">
+    <div class="deck-head">
+      <div class="switcher" role="tablist" aria-label="选择摄像头">
+        <button class="sw is-active" data-ch="front" role="tab" aria-selected="true" onclick="setChannel('front')">前摄像头</button>
+        <button class="sw" data-ch="rear" role="tab" aria-selected="false" onclick="setChannel('rear')">后摄像头</button>
+      </div>
+      <span class="ch-state">
+        <i class="lamp" id="lamp"></i>
+        <span id="badge">未连接</span>
+      </span>
+    </div>
+
+    <div class="stage">
+      <div class="marks"><i></i><i></i><i></i><i></i></div>
+      <span class="spec">{{ spec if spec else 'MJPG 1920×1080 30p' }}</span>
+      <p class="hint" id="hint">选择设备后抓拍，或开启预览</p>
+      <img id="snap" alt="摄像头画面">
+      <div class="rec-hud" id="rec">
+        <span class="tag"><i></i>REC</span>
+        <div class="tc" id="timer">00:00</div>
+        <span class="note">录制期间断开预览，避免丢帧</span>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="field">
+        <label for="dev" id="dev-label">前摄像头设备</label>
+        <select id="dev"></select>
+      </div>
+      <div class="btns">
+        <button id="btn-snap" onclick="capture()">抓拍</button>
+        <button id="btn-stream" onclick="toggleStream()">预览</button>
+        <button class="rec-btn" id="btn-rec" onclick="toggleRec()">录制</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <p>两路设备各自记住，切走再切回不丢。抓拍/预览/录制都走当前选中的设备，保存配对只决定刷新页面后还记不记得。</p>
+    <p>录制文件保存在 <code>{{ video_dir }}</code>，停止后自动转封装成 mp4</p>
+    <button class="save" onclick="savePair()">保存配对</button>
+  </div>
+
+  <div class="logbox">
+    <div class="loghead">
+      <span>事件</span>
+      <button class="linkbtn" onclick="clearLog()">清空</button>
+    </div>
+    <div class="logbody" id="log"></div>
+  </div>
+
+  <div class="logbox">
+    <div class="loghead">
+      <span>相机体检</span>
+      <button class="linkbtn" id="btn-doctor" onclick="runDoctor()">开始体检</button>
+    </div>
+    <div class="report" id="report">
+      <p class="empty">八项：链路 / 能力档位 / 格式协商 / 裸读帧率 / 曝光对照 / 开销拆解 / 双相机并发 / 录制时间轴。<br>会独占当前相机，先停掉预览和录制，全程约 15 秒。</p>
+    </div>
+  </div>
+</main>
+
+<script>
+const DEVICES = {{ devices|tojson }};
+const CH_NAME = { front: "前摄像头", rear: "后摄像头" };
+
+const state = {
+  ch: "front",
+  dev: { front: {{ config.get('1', '')|tojson }}, rear: {{ config.get('2', '')|tojson }} },
+  streaming: false,
+  recording: false,
+  t0: 0,
+  timer: null
+};
+// 页面加载时的已保存配对（来自配置文件），用于提示"选了但没保存"
+state.saved = { ...state.dev };
+
+const el = id => document.getElementById(id);
+
+function log(msg, type) {
+  const box = el("log");
+  const now = new Date().toTimeString().slice(0, 8);
+  const line = document.createElement("div");
+  line.className = "line";
+  const t = document.createElement("span");
+  t.className = "t";
+  t.textContent = now;
+  const m = document.createElement("span");
+  m.className = type || "";
+  m.textContent = msg;
+  line.append(t, m);
+  box.appendChild(line);
+  box.scrollTop = box.scrollHeight;
+}
+
+function clearLog() { el("log").innerHTML = ""; }
+
+async function postForm(url, data) {
+  const res = await fetch(url, { method: "POST", body: new URLSearchParams(data || {}) });
+  return res.json();
+}
+
+async function postJson(url, data) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data || {})
+  });
+  return res.json();
+}
+
+function renderDevices() {
+  const sel = el("dev");
+  sel.innerHTML = "";
+  const ph = document.createElement("option");
+  ph.value = "";
+  ph.textContent = "— 选择设备 —";
+  sel.appendChild(ph);
+  DEVICES.forEach(d => {
+    const o = document.createElement("option");
+    o.value = d.path;
+    o.textContent = d.label;
+    if (state.dev[state.ch] === d.path) o.selected = true;
+    sel.appendChild(o);
+  });
+}
+
+// cls: "" 空闲 / "live" 在线 / "rec" 录制
+function setBadge(text, cls) {
+  el("badge").textContent = text;
+  el("lamp").className = "lamp" + (cls ? " " + cls : "");
+}
+
+function showImage(src) {
+  const img = el("snap");
+  img.src = src;
+  img.classList.add("show");
+  el("hint").style.display = "none";
+}
+
+function clearImage(text) {
+  const img = el("snap");
+  img.classList.remove("show");
+  img.removeAttribute("src");
+  img.src = "";
+  const hint = el("hint");
+  hint.textContent = text || "";
+  hint.style.display = text ? "flex" : "none";
+}
+
+function setButtons() {
+  const rec = el("btn-rec");
+  const stream = el("btn-stream");
+
+  rec.textContent = state.recording ? "停止录制" : "录制";
+  rec.className = "rec-btn" + (state.recording ? " rec-on" : "");
+  stream.textContent = state.streaming ? "停止预览" : "预览";
+  stream.className = state.streaming ? "active" : "";
+
+  stream.disabled = state.recording;
+  el("btn-snap").disabled = state.recording;
+  el("dev").disabled = state.recording;
+  document.querySelectorAll(".sw").forEach(b => b.disabled = state.recording);
+
+  el("deck").classList.toggle("is-recording", state.recording);
+  el("rec").classList.toggle("show", state.recording);
+}
+
+function tick() {
+  const sec = Math.floor((Date.now() - state.t0) / 1000);
+  const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+  const ss = String(sec % 60).padStart(2, "0");
+  el("timer").textContent = mm + ":" + ss;
+}
+
+function formatDur(sec) {
+  return String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0");
+}
+
+async function setChannel(ch) {
+  if (ch === state.ch) return;
+  if (state.recording) { log("录制中不能切换摄像头", "err"); return; }
+  if (state.streaming) {
+    state.streaming = false;
+    try { await postForm("/api/stream/stop", {}); } catch (e) { /* 后端已不可达也继续切 */ }
+    log("切换前已停止预览");
+  }
+
+  state.ch = ch;
+  document.querySelectorAll(".sw").forEach(b => {
+    const on = b.dataset.ch === ch;
+    b.classList.toggle("is-active", on);
+    b.setAttribute("aria-selected", String(on));
+  });
+  el("dev-label").textContent = CH_NAME[ch] + "设备";
+  renderDevices();
+  clearImage("选择设备后抓拍，或开启预览");
+  setBadge("未连接", "");
+  setButtons();
+  log("切换到" + CH_NAME[ch]);
+}
+
+async function capture() {
+  const path = state.dev[state.ch];
+  if (!path) { log("先选设备再抓拍", "err"); return; }
+  log("抓拍中，曝光固定，等待画面稳定…");
+  try {
+    const r = await postForm("/api/pair/capture", { path });
+    if (r.status === "success") {
+      showImage(r.image_data);
+      setBadge("抓拍成功", "live");
+      log("抓拍成功：" + path, "ok");
+      if (state.dev[state.ch] !== state.saved[state.ch]) {
+        log("提示：该设备尚未保存配对，点\u201c保存配对\u201d后刷新页面仍会记住", "warn");
+      }
+    } else {
+      log("抓拍失败：" + r.msg, "err");
+    }
+  } catch (e) {
+    log("抓拍请求异常：" + e, "err");
+  }
+}
+
+async function savePair() {
+  const { front, rear } = state.dev;
+  if (!front && !rear) { log("两路都没选设备，无需保存", "err"); return; }
+  try {
+    const r = await postJson("/api/pair/save", { front, rear });
+    if (r.status === "success") state.saved = { ...state.dev };
+    log(r.msg || r.status, r.status === "success" ? "ok" : "err");
+  } catch (e) {
+    log("保存请求异常：" + e, "err");
+  }
+}
+
+async function toggleStream() {
+  if (state.recording) { log("录制中不支持预览", "err"); return; }
+
+  if (state.streaming) {
+    const r = await postForm("/api/stream/stop", {});
+    state.streaming = false;
+    clearImage("预览已停止");
+    setBadge("未连接", "");
+    setButtons();
+    log(r.msg || "预览已停止", "ok");
+    return;
+  }
+
+  if (!state.dev[state.ch]) { log("先选设备", "err"); return; }
+
+  const r = await postForm("/api/stream/start", { direction: state.ch, path: state.dev[state.ch] });
+  if (r.status !== "success") { log("预览失败：" + r.msg, "err"); return; }
+
+  state.streaming = true;
+  setBadge("预览中", "live");
+  setButtons();
+  showImage("/video_feed?t=" + Date.now());
+  log("预览已开启：" + CH_NAME[state.ch], "ok");
+}
+
+async function toggleRec() {
+  if (state.recording) {
+    const dur = Math.floor((Date.now() - state.t0) / 1000);
+    const r = await postForm("/api/record/stop", {});
+    clearInterval(state.timer);
+    state.recording = false;
+    state.timer = null;
+    state.t0 = 0;
+    clearImage("录制结束，时长 " + formatDur(dur));
+    setBadge("已录 " + formatDur(dur), "");
+    setButtons();
+    log("录制结束：" + (r.msg || ""), r.status === "success" ? "ok" : "err");
+    return;
+  }
+
+  if (!state.dev[state.ch]) { log("先选设备", "err"); return; }
+
+  const r = await postForm("/api/record/start", { direction: state.ch, path: state.dev[state.ch] });
+  if (r.status !== "success") { log("录制失败：" + r.msg, "err"); return; }
+
+  state.recording = true;
+  state.streaming = false;
+  state.t0 = Date.now();
+  clearImage("");
+  el("timer").textContent = "00:00";
+  setBadge("录制中", "rec");
+  setButtons();
+  state.timer = setInterval(tick, 500);
+  log("开始录制：" + r.filename + "（" + CH_NAME[state.ch] + "）", "ok");
+}
+
+const LEVEL_TEXT = { ok: "正常", warn: "注意", bad: "问题", skip: "跳过" };
+
+function renderReport(r) {
+  const box = el("report");
+  box.innerHTML = "";
+
+  const v = document.createElement("div");
+  v.className = "verdict";
+  r.verdict.forEach(t => {
+    const p = document.createElement("p");
+    p.textContent = "→ " + t;
+    v.appendChild(p);
+  });
+  box.appendChild(v);
+
+  r.checks.forEach(c => {
+    const row = document.createElement("div");
+    row.className = "chk " + c.level;
+    const h = document.createElement("div");
+    h.className = "chk-head";
+    h.textContent = c.name + " · " + (LEVEL_TEXT[c.level] || c.level);
+    row.appendChild(h);
+    c.lines.forEach(t => {
+      const d = document.createElement("div");
+      d.className = "chk-line";
+      d.textContent = t;
+      row.appendChild(d);
+    });
+    box.appendChild(row);
+  });
+}
+
+async function runDoctor() {
+  if (state.recording) { log("先停录制再体检", "err"); return; }
+
+  if (state.streaming) {
+    try { await postForm("/api/stream/stop", {}); } catch (e) { /* 后端已释放也继续 */ }
+    state.streaming = false;
+    clearImage("体检中，预览已停");
+    setButtons();
+  }
+
+  const btn = el("btn-doctor");
+  const box = el("report");
+  btn.disabled = true;
+  btn.textContent = "体检中…";
+  box.innerHTML = '<p class="empty">正在跑，约 15 秒…</p>';
+  log("开始相机体检：" + CH_NAME[state.ch]);
+
+  try {
+    const r = await postForm("/api/doctor", { direction: state.ch, path: state.dev[state.ch] });
+    if (r.status !== "success") {
+      box.innerHTML = "";
+      log("体检失败：" + r.msg, "err");
+      return;
+    }
+    renderReport(r);
+    setBadge("体检完成", "");
+    r.verdict.forEach(t => log(t, "ok"));
+  } catch (e) {
+    box.innerHTML = "";
+    log("体检请求异常：" + e, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "开始体检";
+  }
+}
+
+el("dev").addEventListener("change", e => { state.dev[state.ch] = e.target.value; });
+
+renderDevices();
+setButtons();
+log("调试台就绪，配置在 data/camera_tool/camera_config.json");
+</script>
+</body>
+</html>
