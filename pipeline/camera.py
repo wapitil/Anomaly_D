@@ -2,7 +2,8 @@
 
 从下到上三层，调用方按需取用：
   - 命令封装：v4l2_text()（永不抛错，用于探测/读取）和 run_v4l2()（失败抛错，用于写入）
-  - 参数与档位：read_ctrl / set_ctrl / ctrl_ranges / clamp_ctrl（控制项）、
+  - 参数与档位：DEFAULT_CONTROLS / apply_controls（生产固定曝光）、pick_mode（选档）、
+    read_ctrl / set_ctrl / ctrl_ranges / clamp_ctrl（控制项）、
     set_format / read_actual_mode（分辨率与帧率）、mjpg_modes / parse_formats（能力表）
   - 原始流：RawMjpegStream，MJPG 直通，不解码、不重编码；iter_mjpeg_frames 是
     它的生成器版本，给需要逐帧消费的采集脚本用
@@ -117,6 +118,68 @@ def clamp_ctrl(value, rng):
     if step and step > 1:
         v = lo + ((v - lo) // step) * step
     return int(v)
+
+
+# ---------------- 生产固定参数 ----------------
+# 曝光/增益固定，是为了"同一批布在不同时间拍出来的像素值也一致"：自动曝光会
+# 随环境光缓慢漂移，normal bank 存的是学习时那套亮度，检测时亮度一变，patch
+# 特征整体偏移，误报就来了。
+#
+# 为什么是 2ms：实拍扫描（灯关闭、纯环境光）实测——2ms 均值 ~100 无过曝，
+# 5ms 已有 0.7% 像素顶白，10ms 过曝 90%。曝光越短拖影越短（拖影 = 布速 × 曝光），
+# 高光余量也越大。若以后重新开市电灯，曝光要回到 10ms 的整数倍（50Hz 防频闪）。
+DEFAULT_CONTROLS = {
+    "auto_exposure": 1,  # 1=手动。必须先切手动，曝光/增益才写得进去
+    "exposure_time_absolute": 20,  # 单位 100µs → 2ms
+    "gain": 100,  # 曝光到顶就用增益补亮度；再高噪点明显，别超过 128
+    "brightness": 0,
+    "contrast": 2,
+    "saturation": 43,
+    "hue": 0,
+    "gamma": 108,
+    "sharpness": 5,
+    "white_balance_automatic": 1,
+    "power_line_frequency": 1,
+    "backlight_compensation": 0,
+}
+
+# 写入顺序：曝光模式必须先切，否则后面两项会被自动曝光覆盖掉
+CONTROL_ORDER = ("auto_exposure", "exposure_time_absolute", "gain")
+
+PREFER_SIZE = (1920, 1080)  # 首选分辨率
+FPS_CEIL = 30.0  # 请求上限：再高 USB2 送不动，多要只会掉帧
+FALLBACK_MODE = {"width": 1920, "height": 1080, "fps": 25}  # 读不到档位表的兜底
+
+
+def apply_controls(device):
+    """把 DEFAULT_CONTROLS 写进设备，超出量程的值自动夹住。
+
+    必须在开流之前调用：流跑起来后再改控制项，UVC 驱动会重置视频流。
+
+    返回 (实际写入的值, 问题说明)。问题里既有"写不进去"也有"被量程夹掉"——
+    后者必须说出来：2ms 曝光在最高只到 1ms 的相机上会被写成 1ms，画面亮度
+    就跟预期差一截，而这种差异在日志里看不出来。
+    """
+    ranges = ctrl_ranges(device)
+    written, issues = {}, []
+    order = [n for n in CONTROL_ORDER if n in DEFAULT_CONTROLS]
+    order += [n for n in DEFAULT_CONTROLS if n not in order]
+    for name in order:
+        want = DEFAULT_CONTROLS[name]
+        value = clamp_ctrl(want, ranges.get(name))
+        set_ctrl(device, name, value)
+        got = read_ctrl(device, name)
+        if value != want:
+            issues.append(f"{name}(想 {want}，超量程按 {value} 写)")
+        elif got is None:
+            # 读不回就不算写成功：可能没有 v4l2-ctl，也可能这项是只写控件。
+            # 静默当成功最坏——固定曝光没生效却看不出任何异常。
+            issues.append(f"{name}(写入后读不回，未确认)")
+        elif got != value:
+            issues.append(f"{name}(想 {value}，实际 {got})")
+        else:
+            written[name] = value
+    return written, issues
 
 
 class V4L2Controls:
@@ -255,6 +318,24 @@ def mjpg_modes(device):
 
     modes.sort(key=lambda m: (-m["width"] * m["height"], -m["fps"]))
     return modes
+
+
+def pick_mode(device):
+    """从相机自己声明的 MJPG 档位里挑一套工作参数，读不到返回 FALLBACK_MODE。
+
+    分辨率优先 1920x1080，没有就取 1920 宽以内面积最大的；帧率取该分辨率
+    声明值里不超过 FPS_CEIL 的最高档。换一台只支持 1080p@15 的相机，15fps
+    就是它的正常值，所以不写死具体帧率。
+    """
+    modes = mjpg_modes(device)
+    if not modes:
+        return dict(FALLBACK_MODE)
+
+    fitting = [m for m in modes if m["width"] <= PREFER_SIZE[0]] or modes
+    largest = max(m["width"] * m["height"] for m in fitting)
+    same_size = [m for m in fitting if m["width"] * m["height"] == largest]
+    usable = [m for m in same_size if m["fps"] <= FPS_CEIL] or same_size
+    return max(usable, key=lambda m: m["fps"])
 
 
 # ---------------- 原始 MJPG 流 ----------------

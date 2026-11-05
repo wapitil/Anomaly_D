@@ -1,12 +1,11 @@
-"""相机调试台：抓拍配对、实时预览、录制、体检、画面参数。
+"""相机调试台：抓拍配对、实时预览、录制、画面参数。
 
-裁剪过的 AGV08 调试工具，加了华虹现场要的东西：
-  - 预览走 rdk/camera.py 的原始 MJPG 直通，浏览器自己解 JPEG，板端零解码；
+裁剪过的 AGV08 调试工具，只保留华虹现场要的：
+  - 预览走 pipeline/camera.py 的原始 MJPG 直通，浏览器自己解 JPEG，板端零解码；
   - 抓拍直接拿直通流里的 JPEG 字节，不经过 cv2；
-  - 录制交给 ffmpeg 直采（-c:v copy），不重新编码；
-  - 体检交给 camera_doctor，八项挨个过。
+  - 录制交给 ffmpeg 直采（-c:v copy），不重新编码。
 
-三者都独占摄像头，所以在路由层用一把锁串起来：谁在跑，另一个就只能排队或先被停掉。
+预览、录制、抓拍都独占摄像头，所以在路由层用一把锁串起来。
 
 目录约定（配置与录制产物都在项目根，不在 tools 里面）:
     data/camera.json                     相机配对配置
@@ -31,11 +30,17 @@ from flask import Flask, Response, jsonify, render_template, request
 
 TOOLS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS_DIR.parent
-RDK_DIR = REPO_ROOT / "rdk"
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from pipeline.camera import RawMjpegStream, V4L2Controls, mjpg_modes
+from pipeline.camera import (
+    FALLBACK_MODE,
+    RawMjpegStream,
+    V4L2Controls,
+    apply_controls,
+    mjpg_modes,
+    pick_mode,
+)
 
 try:  # 包内导入：python3 -m tools.app
     from .recorder import Recorder
@@ -66,7 +71,6 @@ _lock = threading.Lock()
 _stream = None  # RawMjpegStream | None，当前预览/抓拍用的流
 _device = None  # 当前占用/最近使用的设备节点
 _mode = None  # 当前档位 {"width","height","fps"}
-_busy = None  # 体检这类长任务占着相机时置一个说明文字
 
 cam = Recorder()  # 录制不走 cv2 编码，交给 ffmpeg 原样搬 JPEG 流
 
@@ -96,19 +100,8 @@ def scan_devices():
 
 
 def default_mode(device):
-    """默认档位沿用生产口径（camera_doctor.pick_mode：1080p + 帧率上限 30fps）。"""
-    try:
-        mode = camera_doctor.pick_mode(device)
-    except Exception:  # noqa: BLE001 - 探测失败只能是"用兜底档位继续"
-        log.exception("探测相机档位失败: %s", device)
-        mode = None
-    if not mode:
-        mode = camera_doctor.FALLBACK_MODE
-    return {
-        "width": mode["size"][0],
-        "height": mode["size"][1],
-        "fps": int(round(mode["fps"])),
-    }
+    """默认档位沿用生产口径：1080p + 帧率上限 30fps，读不到档位表用兜底档。"""
+    return pick_mode(device) if device else dict(FALLBACK_MODE)
 
 
 def modes_for(device):
@@ -118,21 +111,16 @@ def modes_for(device):
 
 
 def tune(device):
-    """开流前写死曝光/增益。固定曝光是布面检测的前提，理由见 camera_doctor。"""
-    try:
-        written, failed = camera_doctor.apply_controls(device)
-    except (RuntimeError, subprocess.SubprocessError, OSError):
-        log.exception("初始化相机参数失败: %s", device)
-        return
-    if failed:
+    """开流前写死曝光/增益。固定曝光是布面检测的前提，见 pipeline/camera.py。"""
+    written, issues = apply_controls(device)
+    if issues:
         # 单项写不进去不该让整台设备不可用（有些相机没有 gain）
-        log.warning("部分相机参数没写进去: %s", "；".join(failed))
-    if written.get("exposure_time_absolute"):
-        log.info(
-            "曝光已固定: %sµs，gain=%s",
-            written["exposure_time_absolute"] * 100,
-            written.get("gain"),
-        )
+        log.warning("部分相机参数没写进去: %s", "；".join(issues))
+    exposure = written.get("exposure_time_absolute")
+    if exposure:
+        log.info("曝光已固定: %sµs，gain=%s", exposure * 100, written.get("gain"))
+    else:
+        log.warning("曝光未能确认固定，画面亮度可能随环境光漂移")
 
 
 def open_stream(device, mode=None):
@@ -196,7 +184,6 @@ def snapshot_status(device=None, with_controls=True):
         "camera": camera,
         "modes": modes_for(device),
         "controls": controls,
-        "busy": _busy,
     }
 
 
@@ -289,8 +276,6 @@ def api_mode():
         device = data.get("path") or _device
         if not device:
             return jsonify({"status": "error", "msg": "先选设备"})
-        if _busy:
-            return jsonify({"status": "error", "msg": f"{_busy}中，稍后再切档位"})
         try:
             open_stream(device, mode)
         except (RuntimeError, subprocess.SubprocessError, OSError) as exc:
@@ -336,9 +321,6 @@ def pair_capture():
     device = request.form.get("path")
     if not device:
         return jsonify({"status": "error", "msg": "先选设备"})
-    if _busy:
-        return jsonify({"status": "error", "msg": f"{_busy}中，稍后再抓拍"})
-
     with _lock:
         try:
             if _stream is not None and _device == device:
@@ -385,9 +367,6 @@ def stream_start():
     device = request.form.get("path") or cam_path(direction)
     if not device:
         return jsonify({"status": "error", "msg": reminder(direction)})
-    if _busy:
-        return jsonify({"status": "error", "msg": f"{_busy}中，稍后再预览"})
-
     with _lock:
         try:
             open_stream(device)
@@ -435,9 +414,6 @@ def record_start():
     device = request.form.get("path") or cam_path(direction)
     if not device:
         return jsonify({"status": "error", "msg": reminder(direction)})
-    if _busy:
-        return jsonify({"status": "error", "msg": f"{_busy}中，稍后再录制"})
-
     with _lock:
         # ffmpeg 要独占设备，先放掉 Python 侧那个流（顺带停掉预览）
         was_mode = _mode if _device == device else None
@@ -505,32 +481,6 @@ def remux(name):
     if result.returncode == 0:
         src.unlink()
         log.info("已转封装: %s", dst.name)
-
-
-@app.route("/api/doctor", methods=["POST"])
-def doctor():
-    """相机体检。检测自己开关设备，所以先放掉预览那个句柄。"""
-    global _busy
-    direction = request.form.get("direction") or "front"
-    device = request.form.get("path") or cam_path(direction)
-    if not device:
-        return jsonify({"status": "error", "msg": reminder(direction)})
-    if cam.running:  # 录制由 ffmpeg 独占设备，插进来只会测出一堆打不开
-        return jsonify({"status": "error", "msg": "录制中不能体检，先停录制"})
-    if _busy:
-        return jsonify({"status": "error", "msg": f"{_busy}中，稍后再体检"})
-
-    other = cam_path("rear" if direction == "front" else "front")
-    with _lock:
-        close_stream()
-        _busy = "体检"
-    try:
-        report = camera_doctor.run(device, other)
-    finally:
-        with _lock:
-            _busy = None
-    log.info("体检完成 %s：%s", device, "；".join(report["verdict"]))
-    return jsonify({"status": "success", **report})
 
 
 def main():

@@ -103,7 +103,7 @@ def start_position_monitor(
         nonlocal last_position
         with lock:
             if pin == last_position:
-                logger.info("同一继电器连触，忽略（去重）: pin=%s", pin)
+                logger.info("同引脚重触发（回程再过一次），忽略: pin=%s", pin)
                 return
             last_position = pin
         event = start_event if pin == start_pin else stop_event
@@ -135,7 +135,11 @@ if __name__ == "__main__":
     # 单独验证限位监听：手动触发继电器，观察去重和交替触发是否符合预期。
     import queue
 
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s.%(msecs)03d %(levelname)s %(message)s",
+        datefmt="%H:%M:%S",
+    )
     events = queue.Queue()
     start_position_monitor(events)
 

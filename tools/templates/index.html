@@ -357,43 +357,6 @@
   .logbody .err { color: #ff7a72; }
   .logbody .warn { color: #e3b341; }
 
-  /* ---------- 体检 ---------- */
-  .report { padding: 10px 13px 12px; }
-  .report .empty { margin: 0; font-size: 11.5px; line-height: 1.7; color: var(--faint); }
-  .verdict {
-    padding-bottom: 8px;
-    margin-bottom: 8px;
-    border-bottom: 1px solid var(--line-soft);
-  }
-  .verdict p { margin: 0 0 3px; font-size: 12px; color: var(--text); }
-  .chk { padding: 7px 0 6px; }
-  .chk + .chk { border-top: 1px solid var(--line-soft); }
-  .chk-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 12px;
-    color: var(--text);
-  }
-  .chk-head::before {
-    content: "";
-    width: 6px; height: 6px;
-    border-radius: 50%;
-    background: var(--faint);
-    flex: none;
-  }
-  .chk.ok .chk-head::before { background: var(--live); }
-  .chk.warn .chk-head::before { background: #e8b23a; }
-  .chk.bad .chk-head::before { background: var(--rec); }
-  .chk-line {
-    font-family: var(--mono);
-    font-size: 11px;
-    line-height: 1.7;
-    color: var(--dim);
-    overflow-wrap: anywhere;
-  }
-  .chk.bad .chk-line { color: #c8a2a0; }
-
   /* ---------- 档位与画面参数 ---------- */
   #signals { margin-top: 14px; }
   .panel-head {
@@ -586,16 +549,6 @@
       <button class="linkbtn" onclick="clearLog()">清空</button>
     </div>
     <div class="logbody" id="log"></div>
-  </div>
-
-  <div class="logbox">
-    <div class="loghead">
-      <span>相机体检</span>
-      <button class="linkbtn" id="btn-doctor" onclick="runDoctor()">开始体检</button>
-    </div>
-    <div class="report" id="report">
-      <p class="empty">八项：链路 / 能力档位 / 格式协商 / 裸读帧率 / 曝光对照 / 开销拆解 / 双相机并发 / 录制时间轴。<br>会独占当前相机，先停掉预览和录制，全程约 15 秒。</p>
-    </div>
   </div>
 </main>
 
@@ -1020,74 +973,6 @@ function restoreDefaults() {
   pending.set("auto_exposure", 1);
   renderControls(true);
   log("已填入相机默认值（曝光仍保持手动），确认修改后生效", "warn");
-}
-
-const LEVEL_TEXT = { ok: "正常", warn: "注意", bad: "问题", skip: "跳过" };
-
-function renderReport(r) {
-  const box = el("report");
-  box.innerHTML = "";
-
-  const v = document.createElement("div");
-  v.className = "verdict";
-  r.verdict.forEach(t => {
-    const p = document.createElement("p");
-    p.textContent = "→ " + t;
-    v.appendChild(p);
-  });
-  box.appendChild(v);
-
-  r.checks.forEach(c => {
-    const row = document.createElement("div");
-    row.className = "chk " + c.level;
-    const h = document.createElement("div");
-    h.className = "chk-head";
-    h.textContent = c.name + " · " + (LEVEL_TEXT[c.level] || c.level);
-    row.appendChild(h);
-    c.lines.forEach(t => {
-      const d = document.createElement("div");
-      d.className = "chk-line";
-      d.textContent = t;
-      row.appendChild(d);
-    });
-    box.appendChild(row);
-  });
-}
-
-async function runDoctor() {
-  if (state.recording) { log("先停录制再体检", "err"); return; }
-
-  if (state.streaming) {
-    try { await postForm("/api/stream/stop", {}); } catch (e) { /* 后端已释放也继续 */ }
-    state.streaming = false;
-    clearImage("体检中，预览已停");
-    setButtons();
-  }
-
-  const btn = el("btn-doctor");
-  const box = el("report");
-  btn.disabled = true;
-  btn.textContent = "体检中…";
-  box.innerHTML = '<p class="empty">正在跑，约 15 秒…</p>';
-  log("开始相机体检：" + CH_NAME[state.ch]);
-
-  try {
-    const r = await postForm("/api/doctor", { direction: state.ch, path: state.dev[state.ch] });
-    if (r.status !== "success") {
-      box.innerHTML = "";
-      log("体检失败：" + r.msg, "err");
-      return;
-    }
-    renderReport(r);
-    setBadge("体检完成", "");
-    r.verdict.forEach(t => log(t, "ok"));
-  } catch (e) {
-    box.innerHTML = "";
-    log("体检请求异常：" + e, "err");
-  } finally {
-    btn.disabled = false;
-    btn.textContent = "开始体检";
-  }
 }
 
 el("dev").addEventListener("change", e => {
