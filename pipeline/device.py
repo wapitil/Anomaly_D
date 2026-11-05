@@ -1,7 +1,5 @@
 import logging
 import threading
-import time
-from pathlib import Path
 
 import Hobot.GPIO as GPIO
 
@@ -16,8 +14,6 @@ ALARM_PIN = 15
 RGB_RED_PIN = 11
 RGB_GREEN_PIN = 13
 RGB_BLUE_PIN = 19
-
-PROJECT_DIR = Path(__file__).resolve().parents[1]
 
 
 def setup_gpio():

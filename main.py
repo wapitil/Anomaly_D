@@ -29,8 +29,8 @@ for path in (str(REPO_ROOT), str(RDK_DIR)):
         sys.path.insert(0, path)
 
 from core.vision.image_archive import save_anomaly_images
+from pipeline import device
 from pipeline.worker import PipelineWorker
-from rdk.hardware import device
 
 logger = logging.getLogger(__name__)
 

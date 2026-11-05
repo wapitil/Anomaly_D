@@ -35,7 +35,7 @@ RDK_DIR = REPO_ROOT / "rdk"
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from rdk.camera import RawMjpegStream, V4L2Controls, mjpg_modes
+from pipeline.camera import RawMjpegStream, V4L2Controls, mjpg_modes
 
 try:  # 包内导入：python3 -m tools.app
     from .recorder import Recorder
