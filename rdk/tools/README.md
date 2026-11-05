@@ -20,7 +20,7 @@ python3 tools/run_tools.py
 
 ## 相机调试与录制（app.py）
 
-移植自 AGV08 项目的 Web 相机工具，提供抓拍配对、实时预览、1080p 录制和相机体检。不依赖 `run_tools.py`，单独启动：
+Web 相机工具，一个端口一个页面搞定：抓拍配对、实时预览、1080p 录制、相机体检，外加档位切换和曝光/增益调整。不依赖 `run_tools.py`，单独启动：
 
 ```bash
 python3 tools/app.py                 # 默认 0.0.0.0:8080
@@ -34,14 +34,21 @@ data/camera_tool/camera_config.json   前/后相机配对的设备节点
 data/camera_tool/videos/*.mp4         录制视频（先写 .avi，结束后自动转封装）
 ```
 
+采集层在 `camera/stream.py`：预览走 `v4l2-ctl --stream-mmap` 的**原始 MJPG 直通**，
+板端不解码也不重编码，浏览器自己解 JPEG。板端实测 1080p 软解一帧要 65ms（cv2 只能到
+15fps），直通则稳定 60fps、CPU 接近零——这也是把原来独立的相机预览工具合进调试台的原因。
+
+页面上的"档位"下拉框列的是相机自己声明的 MJPG 档（`--list-formats-ext`）；"曝光与增益"
+面板直接读写 V4L2 控制项，改完会重开一次流（UVC 驱动被改控制项会重置视频流）。
 采集分辨率/帧率不写死：开流前用 `v4l2-ctl --list-formats-ext` 问相机支持哪些 MJPG 档位，
-优先 1920x1080，取该分辨率声明的最高帧率（上限 30）。现场要压一档就设环境变量：
+页面下拉框直接列相机自己声明的档；默认沿用生产口径（优先 1920x1080，帧率上限 30），
+要看流畅画面可以在页面上手动切到 60fps 档。现场要压一档就设环境变量：
 
 ```bash
 CAMERA_FPS=15 python3 tools/app.py
 ```
 
-依赖系统命令 `v4l2-ctl` 和 `ffmpeg`。**预览、录制、体检都会独占摄像头**，与生产 `main.py`、`camera/01_app.py`、`run_tools.py` 里的拍照功能不能同时运行。
+依赖系统命令 `v4l2-ctl` 和 `ffmpeg`。**预览、录制、体检都会独占摄像头**，与生产 `main.py`、`run_tools.py` 里的拍照功能不能同时运行。
 
 相机控件统一在 `camera_doctor.DEFAULT_CONTROLS`（只有这一处真源，`app.py` 开流和体检恢复都走它）：
 

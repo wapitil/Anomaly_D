@@ -1,41 +1,36 @@
-# Camera Viewer
+# Camera
 
-独立摄像头调试页面，用于查看 `/dev/video0` 实时画面并调整 V4L2 参数。
+相机采集层与现场采集脚本。预览界面已并入 `tools/app.py`，这里只留可复用的采集代码和标定数据采集。
 
 ## 文件职责
 
 | 文件 | 用途 |
 | --- | --- |
-| `01_app.py` | 提供实时预览页面和 V4L2 参数调整接口 |
-| `templates/index.html` | 相机预览页面 |
-| `run.sh` | 启动预览服务 |
-| `02_cap_images.py` | 按开始/停止限位采集独立校准数据 |
+| `stream.py` | 采集层：原始 MJPG 直通（`v4l2-ctl --stream-mmap`）、V4L2 控制项读写、相机档位探测 |
+| `02_cap_images.py` | 按开始/停止限位采集独立校准数据（320x180 图片 + mask） |
 
-该模块只用于现场调试，不被生产 `main.py` 导入。预览和采集都会独占摄像头，不能与正式检测同时运行。
+`stream.py` 只被 `tools/app.py` 使用，不被生产 `main.py` 导入。预览、抓拍、录制、体检都会独占摄像头，不能与正式检测同时运行。
 
-## 启动
+## 为什么是原始 MJPG 直通
+
+板端实测：1080p MJPG 软解一帧约 65ms，`cv2.VideoCapture.read()` 只能到 15fps；而预览根本不需要像素——浏览器自己会解 JPEG。`stream.py` 只做字节搬运，板端不解码、不重编码，1080p 可稳定 60fps，CPU 接近零。
+
+buffer 数量固定用 4：实测 `--stream-mmap=4` 稳态 60fps，`=1` 在消费端有 Python 开销时吞吐掉一半到 30fps。buffer 是抗抖动用的，不是提帧率用的；4 个 buffer 意味着最多 4/60≈67ms 的帧延迟，预览无所谓。
+
+## 启动预览
+
+预览已并入调试台，不再单独起服务：
 
 ```bash
 cd /app/huahong/20260601_pipeline
-bash camera/run.sh
+python3 -m tools.app --port 8080
 ```
 
-浏览器打开：
-
-```text
-http://100.92.198.62:5011
-```
-
-## 调参建议
-
-- 先把 `auto_exposure` 改成手动模式，再调 `exposure_time_absolute` 和 `gain`。
-- 如果色彩偏差明显，关闭 `white_balance_automatic` 后再调 `white_balance_temperature`。
-- `power_line_frequency` 建议在国内照明环境使用 `50 Hz`，可以降低频闪影响。
-- 设置后页面会重新读取驱动返回值；如果值没有变化，说明当前驱动拒绝了这个参数或该参数处于 inactive 状态。
+浏览器打开 `http://<工控机IP>:8080`，页面上有档位切换和曝光/增益调整。
 
 ## 采集 ONNX 校准图片
 
-`02_cap_images.py` 用来采集后续模型使用的 `320x180` 图片和有效区域 mask。采集时不要同时运行 `01_app.py`，两个程序会抢同一个摄像头。
+`02_cap_images.py` 用来采集后续模型使用的 `320x180` 图片和有效区域 mask。采集时不要同时运行调试台，两个程序会抢同一个摄像头。
 
 采集流程和主程序学习流程一致：`START_PIN` 触发后等待 11 秒开始本趟保存，
 `STOP_PIN` 触发后完成一趟；从 `STOP_PIN` 回到下一次 `START_PIN` 的回程不拍照。
@@ -43,7 +38,7 @@ http://100.92.198.62:5011
 11 秒期间触发 `STOP_PIN` 会取消本趟，不计入完成趟数。默认使用
 `START_PIN=3`、`STOP_PIN=5`，引脚采用 `GPIO.BOARD` 物理编号。
 
-1. 停止 Web 预览服务。
+1. 停止调试台（预览会独占摄像头）。
 
 2. 进入项目目录。
 

@@ -73,7 +73,7 @@ python3 tools/run_tools.py
 常用选项：
 
 ```text
-1  启动或停止相机预览
+1  启动或停止相机调试台
 2  开始拍照
 3  启动或停止临时 RDK Server（仅调试）
 4  上报测试缺陷

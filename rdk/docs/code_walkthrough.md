@@ -289,7 +289,7 @@ data/
 
 ### 日常联调
 
-`python3 tools/run_tools.py` 菜单：1 相机预览（`camera/01_app.py`，浏览器访问 `http://100.92.198.62:5011`）、2 拍照（`camera/02_cap_images.py`）、3 临时 RDK Server、4 上报测试缺陷（用 `docs/imgs/detection.jpg` 模拟）、5 状态检查。**跑主程序前必须退出菜单**——预览/拍照占摄像头，临时 server 占 8001。
+`python3 tools/run_tools.py` 菜单：1 相机调试台（`tools/app.py`，浏览器访问 `http://100.92.198.62:8080`，含档位/曝光调整）、2 拍照（`camera/02_cap_images.py`）、3 临时 RDK Server、4 上报测试缺陷（用 `docs/imgs/detection.jpg` 模拟）、5 状态检查。**跑主程序前必须退出菜单**——预览/拍照占摄像头，临时 server 占 8001。
 
 ### 改代码前的注意事项（坑）
 

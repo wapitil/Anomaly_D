@@ -15,7 +15,7 @@ from rdk_server.paths import DATA_DIR
 from rdk_server.report_defect import TEST_IMAGE
 
 LOCAL_CONFIG = PROJECT_DIR / "rdk_server" / "local_config.json"
-CAMERA_URL = "http://100.92.198.62:5011"
+CAMERA_URL = "http://100.92.198.62:8080"
 
 
 def url_is_online(url):
@@ -61,21 +61,21 @@ def stop_process(process, name):
     return None
 
 
-# 相机预览在后台运行，菜单可以继续选择其它功能。
+# 相机调试台在后台运行，菜单可以继续选择其它功能。
 def start_camera_viewer(camera_process):
     if url_is_online(CAMERA_URL):
-        print(f"相机预览已经运行: {CAMERA_URL}")
+        print(f"相机调试台已经运行: {CAMERA_URL}")
         return camera_process
 
-    log_path = DATA_DIR / "logs" / "camera_viewer.log"
+    log_path = DATA_DIR / "logs" / "camera_app.log"
     if camera_process is None or camera_process.poll() is not None:
-        command = [sys.executable, str(PROJECT_DIR / "camera" / "01_app.py")]
+        command = [sys.executable, "-m", "tools.app"]
         camera_process = start_background(command, log_path)
 
     if wait_until_online(CAMERA_URL, camera_process):
-        print(f"相机预览已启动: {CAMERA_URL}")
+        print(f"相机调试台已启动: {CAMERA_URL}")
     else:
-        print(f"相机预览启动失败，请查看日志: {log_path}")
+        print(f"相机调试台启动失败，请查看日志: {log_path}")
 
     return camera_process
 
@@ -84,9 +84,9 @@ def start_camera_viewer(camera_process):
 def run_capture(camera_process):
     if url_is_online(CAMERA_URL):
         if camera_process is None or camera_process.poll() is not None:
-            print("相机预览由其它方式启动，请先停止后再拍照")
+            print("相机调试台由其它方式启动，请先停止后再拍照")
             return camera_process
-        camera_process = stop_process(camera_process, "相机预览")
+        camera_process = stop_process(camera_process, "相机调试台")
 
     command = [sys.executable, "-m", "camera.02_cap_images"]
     print("开始运行拍照程序，按 Ctrl+C 可以停止并返回菜单")
@@ -161,11 +161,11 @@ def show_status(camera_process, server_process, local_url):
     server_online = url_is_online(local_url + "/api/local/status")
 
     print("\n当前状态")
-    print(f"相机预览: {'运行中' if camera_online else '已停止'}")
+    print(f"相机调试台: {'运行中' if camera_online else '已停止'}")
     print(f"RDK Server: {'运行中' if server_online else '已停止'}")
 
     if camera_online and (camera_process is None or camera_process.poll() is not None):
-        print("相机预览不是由本次菜单启动")
+        print("相机调试台不是由本次菜单启动")
     if server_online and (server_process is None or server_process.poll() is not None):
         print("RDK Server 不是由本次菜单启动")
 
@@ -175,7 +175,7 @@ def print_menu():
         """
 华虹 RDK 测试工具
 ==============================
-1. 启动/停止相机预览
+1. 启动/停止相机调试台
 2. 开始拍照
 3. 启动/停止临时 RDK Server（仅调试）
 4. 上报测试缺陷
@@ -202,9 +202,9 @@ def main():
             if choice == "1":
                 if url_is_online(CAMERA_URL):
                     if camera_process is None or camera_process.poll() is not None:
-                        print("相机预览由其它方式启动，本菜单不会停止它")
+                        print("相机调试台由其它方式启动，本菜单不会停止它")
                     else:
-                        camera_process = stop_process(camera_process, "相机预览")
+                        camera_process = stop_process(camera_process, "相机调试台")
                 else:
                     camera_process = start_camera_viewer(camera_process)
 
@@ -234,7 +234,7 @@ def main():
                 print("请输入 0 到 5")
 
     finally:
-        camera_process = stop_process(camera_process, "相机预览")
+        camera_process = stop_process(camera_process, "相机调试台")
         server_process = stop_process(server_process, "RDK Server")
 
     return 0

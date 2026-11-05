@@ -14,6 +14,7 @@ sys.path.insert(0, str(RDK_DIR))
 sys.path.insert(0, str(REPO_ROOT))
 
 from hardware.device import START_PIN, STOP_PIN, cleanup_gpio, start_position_monitor
+
 from core.vision.fabric import prepare_camera_jpeg, warm_up_opencv
 
 JPEG_START = b"\xff\xd8"

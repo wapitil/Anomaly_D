@@ -49,31 +49,30 @@ cd 项目根/tools && python3 app.py     # 监听 0.0.0.0:8080
 
 ## 2. app.py 的骨架
 
-### 全局常量
+### 关键常量
 
 | 常量 | 值 | 说明 |
 | --- | --- | --- |
-| `PREVIEW_SIZE` | 1280x720 | 预览缩略尺寸上限（相机档位更小时不放大） |
-| `PREVIEW_FPS` | 15 | 预览推流帧率 |
+| `BUFFER_COUNT`（`camera/stream.py`） | 4 | `v4l2-ctl --stream-mmap` 的 buffer 数：实测 4 与默认都能稳态 60fps，1 会把吞吐砍到 30 |
+| `CAPTURE_SETTLE` | 1.0s | 抓拍前等编码器/ISP 出几帧稳定画面（固定曝光，没有 AEC 要收敛） |
 
-分辨率与帧率**不再是常量**：`pick_mode(path)` 现场问相机 `v4l2-ctl --list-formats-ext`，
-在 MJPG 档位里优先取 1920x1080，取该分辨率声明的最高帧率（不超过 30）。
-理由：相机各不相同，硬写 25fps 时一台只声明 30fps 的相机会被逼去凑一个不存在的档位，
-协商反复、帧间隔抖、录出来的文件时长也跟着歪。请求值必须落在相机声明过的档位上。
+分辨率与帧率**不写死**：`camera/stream.mjpg_modes()` 读 `v4l2-ctl --list-formats-ext`，
+把相机自己声明的 MJPG 档列给前端；默认档位仍走 `camera_doctor.pick_mode()`
+（优先 1920x1080，帧率上限 30，与生产口径一致），要看流畅画面在页面上切到 60fps 档。
+理由：请求值必须落在相机声明过的档位上，否则驱动只能自己凑，帧间隔和文件时长都会跟着歪。
 
-选档规则在 `camera_doctor.pick_mode()`，`app.py` 和体检共用同一套，
-所以"体检说能跑多少"和"录制实际按多少跑"不会打架。现场要临时压一档：
-`CAMERA_FPS=15 python3 app.py`。
+### 采集层：camera/stream.py
 
-### Camera 类：一路相机的完整生命周期
+整块采集逻辑已从 app.py 抽出来，app 只做路由和互斥：
 
-- `open(path)`：`pick_mode(path)` 选档 → `cv2.VideoCapture(path, CAP_V4L2)` → 按选定档位设 FOURCC=MJPG / 宽高 / 帧率 → **格式协商之后**才 `reset_and_init_hw()`。顺序不能反：打开设备时 ISP 会重置控制项，先设参数会被冲掉。成功后起 `_loop` 线程，并把档位记在 `self.mode`。
-- `_loop()`：持续 `cap.read()`，把整帧存 `self.frame`、把**压缩好的 720p JPEG 缓存在 `self.jpeg_buf`**。预览路由直接取缓存，避免每个 HTTP 连接都重复编码。每 5 秒打一次实测抓帧 fps。
-- `snapshot()`：加锁返回当前帧副本（抓拍用）。
-- `close()`：置 `running=False` → join 0.6s → `cap.release()`。**任何要独占设备的操作前都必须先调它**。
-- `set_v4l2()/get_v4l2()`：`subprocess` 调 `v4l2-ctl` 读写控制项（曝光、增益等）。`get_v4l2()` 用正则从 stdout 里抠出实际生效值。
-- `reset_and_init_hw()`：把 `camera_doctor.DEFAULT_CONTROLS` 整份写进设备。**控制项清单只有一份，在 camera_doctor 里**，app 和体检共用同一个来源，改参数只改一处。
-- `remux(name)`：录完把 `.avi` 用 `ffmpeg -c copy` 转成 `.mp4` 并删原文件；没有 ffmpeg 就静默跳过。
+- `RawMjpegStream.configure(w, h, fps, prepare)`：`v4l2-ctl --set-fmt-video/--set-parm` 设档 →
+  调 `prepare()`（写固定曝光/增益）→ 读回实际生效档位 → 起 `v4l2-ctl --stream-mmap=4 --stream-to=-`。
+  **参数必须在起流前写完**：UVC 驱动被改控制项会重置视频流。
+- `_read_loop()`：只搬字节。按 `FFD8/FFD9` 切出完整 JPEG，只留最新一帧，半帧留在 buffer 里等下次。
+- `next_frame()`：阻塞到有新帧，HTTP 预览用；`snapshot()`：直接取最新 JPEG，抓拍用（不再经过 cv2 编码）。
+- `status()`：帧率按最近 3 秒的帧时间戳算，前端显示"采集 N fps"。
+- `V4L2Controls`：`--list-ctrls-menus` 解析出控件（量程/步长/菜单/默认值），批量写入走 `-c name=value,...`。
+- `mjpg_modes()`：只取 MJPG 档，按面积降序、同面积帧率降序。
 
 ### 设备枚举与配置
 
@@ -85,21 +84,30 @@ cd 项目根/tools && python3 app.py     # 监听 0.0.0.0:8080
 | 路由 | 方法 | 做什么 |
 | --- | --- | --- |
 | `/` | GET | 渲染页面，带上设备列表、当前配置、规格文字 |
-| `/api/pair/capture` | POST | 打开指定设备 → **睡 3 秒等自动测光收敛** → 抓一帧 → base64 返回给前端比对 |
-| `/api/pair/save` | POST | 保存前/后相机配对，并**删掉历史遗留的 `front_exp`/`rear_exp`**（旧的曝光缓存不再使用） |
-| `/api/stream/start` | POST | 按配对配置打开相机，开始预览 |
-| `/api/stream/stop` | POST | 关闭相机，断开预览 |
-| `/video_feed` | GET | MJPEG 流：`multipart/x-mixed-replace`，靠 `cam.seq` 变化去重，15fps 推 |
-| `/api/record/start` | POST | **先 `cam.close()` 释放设备**（ffmpeg 要独占）→ 起 ffmpeg → 1 秒后补设相机参数 |
+| `/api/status` | GET | 相机状态 + 档位表（`full=1` 时额外返回控制项，轮询不带，省一次 v4l2-ctl） |
+| `/api/mode` | POST | 切档位：重开流，用新档位（下拉框来自相机声明） |
+| `/api/controls` | POST | 批量写控制项；写完把流重启一次（驱动会因写控制项重置流） |
+| `/api/control` | POST | 单项写控制项（滑块用，内部转给 `/api/controls`） |
+| `/api/pair/capture` | POST | 开流（或复用现有流）→ 等 1 秒 → 取最新 JPEG → base64 返回给前端比对；**全程不解码** |
+| `/api/pair/save` | POST | 保存前/后相机配对，并**删掉历史遗留的 `front_exp`/`rear_exp`** |
+| `/api/stream/start` | POST | 按当前选中设备（或配对配置）开直通流 |
+| `/api/stream/stop` | POST | 关流，断开预览 |
+| `/video_feed` | GET | MJPEG 流：`multipart/x-mixed-replace`，原样转发最新 JPEG，帧率跟随相机 |
+| `/api/record/start` | POST | **先关直通流**（ffmpeg 要独占）→ 写相机参数 → 起 ffmpeg 直采 |
 | `/api/record/stop` | POST | 停 ffmpeg（等它写完索引）→ `.avi` 转 `.mp4` |
-| `/api/doctor` | POST | 先释放相机 → 调 `camera_doctor.run()` 跑 8 项体检 → 返回报告 JSON |
+| `/api/doctor` | POST | 先关流、置 `_busy` → 调 `camera_doctor.run()` 跑 8 项体检 → 返回报告 JSON |
 
 几个容易踩的实现点：
 
-1. **抓拍要等一会儿**：现在是固定曝光（2ms / gain 100），没有 AEC 要收敛，只等 1 秒让首帧编码/ISP 稳定；早期版本用自动曝光时要等 3 秒测光。
-2. **录制前必须关预览**：`record_start` 里第一件事就是 `cam.close()`。ffmpeg 和 OpenCV 同时开同一个 `/dev/videoN` 会互相抢。
-3. **录制后补设参数**：ffmpeg 打开 V4L2 会重置控制项，`_reapply_controls()` 在后台线程里等 1 秒（等协商完）再把 `DEFAULT_CONTROLS` 写回去，否则录出来的画面参数和预览不一致。
-4. **录制中禁止体检**：`/api/doctor` 检查 `rec.running`，直接拒绝——录制时设备被 ffmpeg 独占，体检只会测出一堆"打不开"。
+1. **相机占用是一把锁**：`_lock` 串起预览流、录制、抓拍、切档位；体检这类长任务额外置 `_busy`
+   让其它路由直接拒绝，别让用户在体检 15 秒里点到预览。
+2. **录制前必须关流**：`record_start` 里第一件事就是 `close_stream()`。ffmpeg 和 `v4l2-ctl`
+   同时开同一个 `/dev/videoN` 会互相抢。
+3. **参数写在起流之前**：`configure()` 的 `prepare` 回调卡在"设完格式、还没起流"的窗口里；
+   流跑起来后再 `v4l2-ctl -c` 会让 UVC 重置流。
+4. **录制中禁止体检**：`/api/doctor` 检查 `cam.running`，直接拒绝。
+5. **读线程一直在排水**：浏览器慢只会看到跳帧，不会把相机憋死——这是把预览从 cv2 循环
+   换成独立读线程之后才成立的。
 
 ---
 
@@ -188,7 +196,7 @@ ffmpeg -y -loglevel error \
 6. **配置里的 `front_exp/rear_exp` 已废弃**：`pair_save` 会主动删掉，不要重新引入手动曝光缓存。
 7. **网页抓拍只是"看"，不落盘**：`/api/pair/capture` 返回 base64 给前端比对，不写文件；要存图走录制或另加路由。
 8. **依赖系统命令**：`v4l2-ctl`（相机控制）、`ffmpeg`（录制/转封装）必须在 PATH 里；缺 ffmpeg 时录制直接返回"直采录制不可用"，但预览/抓拍仍可用。
-9. **端口 8080**：与 Anomaly_D 的 8001 本地服务、相机预览 5011 都不是同一个，移植时注意别和现有工具菜单冲突（同机同时跑会抢摄像头，不会抢端口）。
+9. **端口 8080**：与 Anomaly_D 的 8001 本地服务不是同一个，移植时注意别和现有工具菜单冲突（同机同时跑会抢摄像头，不会抢端口）。
 
 ---
 
@@ -209,7 +217,7 @@ ffmpeg -y -loglevel error \
 
 1. `camera_doctor.DEFAULT_CONTROLS` 已按本项目改过：`auto_exposure=1`（手动）、`exposure_time_absolute=20`（2ms，实拍扫描验证零过曝）、`gain=100`，其余亮度/色彩项沿用移植来的值。打开相机写一遍，体检结束按同一份恢复，写入前会用 `--list-ctrls` 读量程并把超量程的值夹住（夹了会打 warning）。
 2. **生产链路还没同步**：`vision/train.py` 只是 `CAP_PROP_FPS=60`、不碰曝光，`main.py` 也不设控制项。结果是"工具里固定曝光、生产里自动曝光"，学习建库和在线检测的亮度口径可能对不上。要让固定曝光真正生效，得把同一套参数加到生产开相机的地方。
-2. 端口与现有工具不冲突（本地服务 8001、`camera/run.sh` 预览 5011），但**摄像头会冲突**：同一时间只能有一个程序占用 `/dev/videoN`。
+2. 端口与现有工具不冲突（本地服务 8001），但**摄像头会冲突**：同一时间只能有一个程序占用 `/dev/videoN`。
 
 ### 移植后的体验修复
 
@@ -233,3 +241,40 @@ ffmpeg -y -loglevel error \
 ```bash
 ffmpeg -i data/camera_tool/videos/front_xxx.avi -c copy data/camera_tool/videos/front_xxx.mp4
 ```
+
+---
+
+## 8. 第三轮：预览改原始 MJPG 直通，`camera/01_app.py` 并入调试台
+
+**起因**：板端实测同一条命令的两种消费方式差 4 倍——
+
+| 路径 | 1080p 帧率 | CPU |
+| --- | --- | --- |
+| `v4l2-ctl --stream-mmap` 直通（只搬字节） | 60 fps | 接近零 |
+| `cv2.VideoCapture.read()`（软解 MJPG） | 15 fps | 吃满一个核 |
+
+预览只需要"人眼看画面"，根本不需要像素，浏览器自己会解 JPEG。原来 tools 的
+`Camera._loop` 每帧做「解码 → resize 720p → 再 imencode」，两头都是浪费。
+
+**改法**：
+
+- `camera/01_app.py` 删除，采集逻辑抽进 `camera/stream.py`（`RawMjpegStream` +
+  `V4L2Controls` + `mjpg_modes`），`templates/` 和 `run.sh` 一并删除；
+- `tools/app.py` 只留路由和互斥，预览、抓拍都直接用直通流里的 JPEG 字节，**不再 import cv2**；
+- 前端以 tools 的调试台为主体，把 01_app 的「档位切换 + 曝光/增益」搬进第二块面板
+  （深色仪器风格，滑块 + 数字框，高级参数折叠）；
+- 页面标题仍是"相机调试与录制"，端口统一 8080，`run_tools.py` 菜单第 1 项改指这里。
+
+**buffer 的结论（实测，值得记住）**：
+
+```text
+--stream-mmap=4 → 60.01 fps 稳定，爬坡期不丢帧
+--stream-mmap=1 → 60 fps 但爬坡期丢 30 帧；换成 cv2 + CAP_PROP_BUFFERSIZE=1 直接掉到 30 fps
+```
+
+buffer 数量决定的是**抗抖动能力**，不是帧率。`CAP_PROP_BUFFERSIZE=1` 在 OpenCV V4L2
+后端会让 DQBUF→QBUF 在 Python 循环里串行化，吞吐砍半——所以"buffer=1 拿最新帧"这个
+直觉在 OpenCV 下不成立；要新帧应该让读线程一直排水（本项目的做法），而不是减 buffer。
+
+**对生产链路的影响**：`core/vision/train.py open_camera()` 里的 `CAP_PROP_BUFFERSIZE`
+不要设成 1（会掉到 30fps）；检测每 0.5s 读一帧，用默认（4）即可。
