@@ -1,7 +1,7 @@
 """相机调试台：抓拍配对、实时预览、录制、体检、画面参数。
 
 裁剪过的 AGV08 调试工具，加了华虹现场要的东西：
-  - 预览走 camera/stream.py 的原始 MJPG 直通，浏览器自己解 JPEG，板端零解码；
+  - 预览走 rdk/camera.py 的原始 MJPG 直通，浏览器自己解 JPEG，板端零解码；
   - 抓拍直接拿直通流里的 JPEG 字节，不经过 cv2；
   - 录制交给 ffmpeg 直采（-c:v copy），不重新编码；
   - 体检交给 camera_doctor，八项挨个过。
@@ -9,8 +9,8 @@
 三者都独占摄像头，所以在路由层用一把锁串起来：谁在跑，另一个就只能排队或先被停掉。
 
 目录约定（配置与录制产物都在项目根，不在 tools 里面）:
-    rdk/data/camera_tool/camera_config.json   相机配对配置
-    rdk/data/camera_tool/videos/              录制出的原视频
+    data/camera_tool/camera_config.json   相机配对配置
+    video/                                录制出的原视频
 """
 
 import argparse
@@ -30,18 +30,17 @@ from pathlib import Path
 from flask import Flask, Response, jsonify, render_template, request
 
 TOOLS_DIR = Path(__file__).resolve().parent
-RDK_DIR = TOOLS_DIR.parent  # 项目根（rdk/）
-if str(RDK_DIR) not in sys.path:
-    sys.path.insert(0, str(RDK_DIR))
+REPO_ROOT = TOOLS_DIR.parent
+RDK_DIR = REPO_ROOT / "rdk"
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
-from camera.stream import RawMjpegStream, V4L2Controls, mjpg_modes
+from rdk.camera import RawMjpegStream, V4L2Controls, mjpg_modes
 
 try:  # 包内导入：python3 -m tools.app
-    from . import camera_doctor
     from .recorder import Recorder
 except ImportError:  # 直接运行：cd tools && python3 app.py
-    import camera_doctor
-    from recorder import Recorder
+    from tools.recorder import Recorder
 
 logging.basicConfig(
     level=logging.INFO,
@@ -50,9 +49,9 @@ logging.basicConfig(
 )
 log = logging.getLogger("CAMERA")
 
-CONFIG_DIR = RDK_DIR / "data" / "camera_tool"  # 调试配置单独放
+CONFIG_DIR = REPO_ROOT / "data" / "camera_tool"  # 调试配置单独放
 CONFIG_FILE = CONFIG_DIR / "camera_config.json"
-VIDEO_DIR = CONFIG_DIR / "videos"  # 原视频统一放这里
+VIDEO_DIR = REPO_ROOT / "video"  # 原视频统一放这里
 
 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 VIDEO_DIR.mkdir(parents=True, exist_ok=True)
@@ -356,9 +355,7 @@ def pair_capture():
     if frame is None:
         return jsonify({"status": "error", "msg": "抓拍超时，相机没出图"})
     b64 = base64.b64encode(frame).decode()
-    return jsonify(
-        {"status": "success", "image_data": f"data:image/jpeg;base64,{b64}"}
-    )
+    return jsonify({"status": "success", "image_data": f"data:image/jpeg;base64,{b64}"})
 
 
 @app.route("/api/pair/save", methods=["POST"])

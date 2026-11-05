@@ -15,9 +15,8 @@ from urllib import error, request
 import uvicorn
 from fastapi import FastAPI, HTTPException
 
-from rdk_server.paths import DATA_DIR
-
 BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"  # 数据库、设备身份、日志都放这里
 CONFIG_PATH = BASE_DIR / "local_config.json"
 DEFAULT_DATABASE_PATH = DATA_DIR / "local.db"
 DEFAULT_IDENTITY_PATH = DATA_DIR / "identity.json"

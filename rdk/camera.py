@@ -1,4 +1,11 @@
-"""V4L2 相机采集层：原始 MJPG 直通，不解码、不重编码。
+"""V4L2 相机层：全项目所有 v4l2-ctl 设备操作的唯一入口。
+
+从下到上三层，调用方按需取用：
+  - 命令封装：v4l2_text()（永不抛错，用于探测/读取）和 run_v4l2()（失败抛错，用于写入）
+  - 参数与档位：read_ctrl / set_ctrl / ctrl_ranges / clamp_ctrl（控制项）、
+    set_format / read_actual_mode（分辨率与帧率）、mjpg_modes / parse_formats（能力表）
+  - 原始流：RawMjpegStream，MJPG 直通，不解码、不重编码；iter_mjpeg_frames 是
+    它的生成器版本，给需要逐帧消费的采集脚本用
 
 为什么不走 cv2.VideoCapture：板端实测 1080p MJPG 软解一帧约 65ms（cv2 read
 只能到 15fps），而预览根本不需要像素——浏览器自己会解 JPEG。这里只做字节搬运：
@@ -21,7 +28,7 @@ import threading
 import time
 from collections import deque
 
-LOG = logging.getLogger("camera.stream")
+LOG = logging.getLogger("camera")
 
 JPEG_START = b"\xff\xd8"
 JPEG_END = b"\xff\xd9"
@@ -32,9 +39,24 @@ CONTROL_RE = re.compile(
     r"^\s*(?P<name>[a-zA-Z0-9_]+)\s+0x[0-9a-fA-F]+\s+\((?P<type>[^)]+)\)\s+:\s*(?P<body>.*)$"
 )
 FIELD_RE = re.compile(r"(\w+)=(-?\d+)")
-FMT_RE = re.compile(r"\[\d+\]:\s*'(\w+)'")
-SIZE_RE = re.compile(r"Size:\s*Discrete\s+(\d+)x(\d+)")
-FPS_RE = re.compile(r"\(([\d.]+)\s*fps\)")
+
+
+# ---------------- 命令封装 ----------------
+def v4l2_text(device, *args, timeout=8):
+    """跑一条 v4l2-ctl，stdout 和 stderr 合并返回（报错信息常在 stderr）。
+
+    任何失败（命令不存在、超时、设备不在）都返回空串，让探测方自己兜底。
+    """
+    try:
+        r = subprocess.run(
+            ["v4l2-ctl", "-d", device, *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        return (r.stdout or "") + (r.stderr or "")
+    except (subprocess.SubprocessError, OSError):
+        return ""
 
 
 def run_v4l2(device, args, check=True, timeout=8):
@@ -52,7 +74,51 @@ def run_v4l2(device, args, check=True, timeout=8):
     return result.stdout
 
 
-# ---------------- 相机控制项 ----------------
+# ---------------- 控制项（曝光、增益、白平衡……） ----------------
+def read_ctrl(device, name):
+    """读单个控制项的当前值，读不到返回 None。"""
+    m = re.search(rf"{name}:\s*(-?\d+)", v4l2_text(device, "-C", name))
+    return int(m.group(1)) if m else None
+
+
+def set_ctrl(device, name, value):
+    v4l2_text(device, "-c", f"{name}={value}")
+
+
+def ctrl_ranges(device):
+    """解析 `--list-ctrls`，返回 {控件名: (min, max, step)}。
+
+    不同相机同一个控件的量程差很远（exposure_time_absolute 有的到 2500，
+    有的只有 50），照抄固定值可能直接被拒，所以写之前先问量程。
+    """
+    out = {}
+    for line in v4l2_text(device, "--list-ctrls").splitlines():
+        m = re.match(r"\s*(\w+)\s+0x[0-9a-fA-F]+\s+\(\w+\)\s*:\s*(.*)$", line)
+        if not m:
+            continue
+        name, tail = m.group(1), m.group(2)
+
+        def num(key):
+            mm = re.search(rf"{key}=(-?\d+)", tail)
+            return int(mm.group(1)) if mm else None
+
+        out[name] = (num("min"), num("max"), num("step"))
+    return out
+
+
+def clamp_ctrl(value, rng):
+    """把值夹进相机量程，并按 step 对齐。量程读不到就原样返回。"""
+    if not rng:
+        return value
+    lo, hi, step = rng
+    if lo is None or hi is None:
+        return value
+    v = max(lo, min(hi, value))
+    if step and step > 1:
+        v = lo + ((v - lo) // step) * step
+    return int(v)
+
+
 class V4L2Controls:
     """读写 V4L2 控制项（曝光、增益、白平衡……），供调试页调参用。"""
 
@@ -108,7 +174,66 @@ class V4L2Controls:
         return self.list_controls()
 
 
-# ---------------- 档位探测 ----------------
+# ---------------- 档位与格式 ----------------
+def read_actual_mode(device, fallback=(None, None, None)):
+    """设备当前实际生效的 (width, height, fps)，读不到返回 fallback。
+
+    设完必须读回来：相机到底接受了什么，只能问它自己。
+    """
+    try:
+        output = run_v4l2(device, ["--get-fmt-video", "--get-parm"], False)
+    except (subprocess.SubprocessError, OSError):
+        return fallback
+    width, height, fps = fallback
+    size_match = re.search(r"Width/Height\s*:\s*(\d+)\s*/\s*(\d+)", output)
+    fps_match = re.search(r"Frames per second\s*:\s*([0-9.]+)", output)
+    if size_match:
+        width, height = int(size_match.group(1)), int(size_match.group(2))
+    if fps_match:
+        fps = round(float(fps_match.group(1)))
+    return width, height, fps
+
+
+def set_format(device, width, height, fps):
+    """设 MJPG 分辨率与帧率，读回实际生效值返回 (w, h, fps)。
+
+    请求值一定要落在相机声明过的档位上（见 mjpg_modes），否则驱动只能
+    自己凑，帧间隔和文件时长都会跟着歪。
+    """
+    width, height, fps = int(width), int(height), int(fps)
+    run_v4l2(
+        device,
+        [
+            "--set-fmt-video",
+            f"width={width},height={height},pixelformat=MJPG",
+            "--set-parm",
+            str(fps),
+        ],
+    )
+    return read_actual_mode(device, (width, height, fps))
+
+
+def parse_formats(text):
+    """解析 --list-formats-ext 输出，返回 {fmt: {size: [fps, ...]}}。"""
+    out, fmt, size = {}, None, None
+    for raw in text.splitlines():
+        s = raw.strip()
+        m = re.match(r"\[\d+\]:\s*'(\w+)'", s)
+        if m:
+            fmt, size = m.group(1), None
+            out.setdefault(fmt, {})
+            continue
+        m = re.match(r"Size: Discrete (\d+x\d+)", s)
+        if m and fmt:
+            size = m.group(1)
+            out[fmt].setdefault(size, [])
+            continue
+        m = re.search(r"\(([\d.]+) fps\)", s)
+        if m and fmt and size:
+            out[fmt][size].append(float(m.group(1)))
+    return out
+
+
 def mjpg_modes(device):
     """相机自己声明了哪些 MJPG 档位，返回 [{width, height, fps}]。
 
@@ -116,28 +241,15 @@ def mjpg_modes(device):
     由调用方决定兜底——宁可少一层猜测，也不要硬塞一个相机没声明的档位。
     """
     try:
-        output = run_v4l2(device, ["--list-formats-ext"], check=False)
+        text = run_v4l2(device, ["--list-formats-ext"], check=False)
     except (subprocess.SubprocessError, OSError):
         return []
 
-    modes, fmt, size = [], None, None
-    for raw in output.splitlines():
-        line = raw.strip()
-        match = FMT_RE.search(line)
-        if match:
-            fmt, size = match.group(1), None
-            continue
-        match = SIZE_RE.search(line)
-        if match and fmt == "MJPG":
-            size = (int(match.group(1)), int(match.group(2)))
-            continue
-        match = FPS_RE.search(line)
-        if match and fmt == "MJPG" and size:
-            mode = {
-                "width": size[0],
-                "height": size[1],
-                "fps": int(round(float(match.group(1)))),
-            }
+    modes = []
+    for size_text, fps_list in parse_formats(text).get("MJPG", {}).items():
+        width, height = (int(v) for v in size_text.split("x"))
+        for fps in fps_list:
+            mode = {"width": width, "height": height, "fps": int(round(fps))}
             if mode not in modes:
                 modes.append(mode)
 
@@ -146,6 +258,32 @@ def mjpg_modes(device):
 
 
 # ---------------- 原始 MJPG 流 ----------------
+def iter_mjpeg_frames(process):
+    """从 `v4l2-ctl --stream-to=-` 的输出里逐个切出完整 JPEG 帧（生成器）。
+
+    按 FFD8/FFD9 切分，半帧留在 buffer 里等下次；垃圾字节直接丢弃。
+    """
+    buffer = bytearray()
+    while True:
+        chunk = process.stdout.read(READ_CHUNK)
+        if not chunk:
+            break
+        buffer.extend(chunk)
+        while True:
+            start = buffer.find(JPEG_START)
+            if start < 0:
+                buffer.clear()
+                break
+            end = buffer.find(JPEG_END, start + 2)
+            if end < 0:
+                if start:
+                    del buffer[:start]
+                break
+            frame = bytes(buffer[start : end + 2])
+            del buffer[: end + 2]
+            yield frame
+
+
 class RawMjpegStream:
     """把相机吐的 JPEG 帧原样搬出来，永远只保留最新一帧。
 
@@ -174,20 +312,11 @@ class RawMjpegStream:
             raise ValueError("invalid video mode")
 
         self.stop()
-        run_v4l2(
-            self.device,
-            [
-                "--set-fmt-video",
-                f"width={width},height={height},pixelformat=MJPG",
-                "--set-parm",
-                str(fps),
-            ],
+        self.width, self.height, self.fps = set_format(
+            self.device, width, height, fps
         )
         if prepare is not None:
             prepare()
-        self.width, self.height, self.fps = self._read_actual_mode(
-            (width, height, fps)
-        )
         with self.condition:
             self.latest = None
             self.sequence = 0
@@ -233,46 +362,16 @@ class RawMjpegStream:
             self.condition.notify_all()
 
     # --- 内部 ---
-    def _read_actual_mode(self, fallback):
-        """设完必须读回来：相机到底接受了什么，只能问它自己。"""
-        try:
-            output = run_v4l2(self.device, ["--get-fmt-video", "--get-parm"], False)
-        except (subprocess.SubprocessError, OSError):
-            return fallback
-        width, height, fps = fallback
-        size_match = re.search(r"Width/Height\s*:\s*(\d+)\s*/\s*(\d+)", output)
-        fps_match = re.search(r"Frames per second\s*:\s*([0-9.]+)", output)
-        if size_match:
-            width, height = int(size_match.group(1)), int(size_match.group(2))
-        if fps_match:
-            fps = round(float(fps_match.group(1)))
-        return width, height, fps
-
     def _read_loop(self):
-        buffer = bytearray()
-        while self.running and self.process and self.process.stdout:
-            chunk = self.process.stdout.read(READ_CHUNK)
-            if not chunk:
+        for frame in iter_mjpeg_frames(self.process):
+            with self.condition:
+                self.latest = frame
+                self.sequence += 1
+                self.received += 1
+                self.frame_times.append(time.monotonic())
+                self.condition.notify_all()
+            if not self.running:
                 break
-            buffer.extend(chunk)
-            while True:
-                start = buffer.find(JPEG_START)
-                if start < 0:
-                    buffer.clear()
-                    break
-                end = buffer.find(JPEG_END, start + 2)
-                if end < 0:
-                    if start:
-                        del buffer[:start]
-                    break
-                frame = bytes(buffer[start : end + 2])
-                del buffer[: end + 2]
-                with self.condition:
-                    self.latest = frame
-                    self.sequence += 1
-                    self.received += 1
-                    self.frame_times.append(time.monotonic())
-                    self.condition.notify_all()
         if self.running:
             self.error = "camera stream stopped"
         self.running = False

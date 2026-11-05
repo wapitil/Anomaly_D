@@ -5,6 +5,7 @@ from statistics import median
 
 import cv2
 
+from core.vision.camera import open_camera
 from core.vision.fabric import (
     DEFAULT_COLOR_THRESHOLD,
     DEFAULT_FABRIC_POINTS,
@@ -18,23 +19,6 @@ from core.vision.patchcore import PATCH_COUNT, make_valid_patch_grid
 
 logger = logging.getLogger(__name__)
 CAPTURE_INTERVAL = 0.5
-
-
-def configure_camera(cap):
-    "配置摄像头参数"
-    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
-    cap.set(cv2.CAP_PROP_FPS, 60)
-
-
-def open_camera():
-    cap = cv2.VideoCapture(0)
-    if not cap.isOpened():
-        raise RuntimeError("摄像头打开失败")
-
-    configure_camera(cap)
-    return cap
 
 
 class NormalSampleRecorder:

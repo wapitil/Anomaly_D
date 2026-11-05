@@ -53,15 +53,15 @@ cd 项目根/tools && python3 app.py     # 监听 0.0.0.0:8080
 
 | 常量 | 值 | 说明 |
 | --- | --- | --- |
-| `BUFFER_COUNT`（`camera/stream.py`） | 4 | `v4l2-ctl --stream-mmap` 的 buffer 数：实测 4 与默认都能稳态 60fps，1 会把吞吐砍到 30 |
+| `BUFFER_COUNT`（`tools/stream.py`） | 4 | `v4l2-ctl --stream-mmap` 的 buffer 数：实测 4 与默认都能稳态 60fps，1 会把吞吐砍到 30 |
 | `CAPTURE_SETTLE` | 1.0s | 抓拍前等编码器/ISP 出几帧稳定画面（固定曝光，没有 AEC 要收敛） |
 
-分辨率与帧率**不写死**：`camera/stream.mjpg_modes()` 读 `v4l2-ctl --list-formats-ext`，
+分辨率与帧率**不写死**：`tools/stream.mjpg_modes()` 读 `v4l2-ctl --list-formats-ext`，
 把相机自己声明的 MJPG 档列给前端；默认档位仍走 `camera_doctor.pick_mode()`
 （优先 1920x1080，帧率上限 30，与生产口径一致），要看流畅画面在页面上切到 60fps 档。
 理由：请求值必须落在相机声明过的档位上，否则驱动只能自己凑，帧间隔和文件时长都会跟着歪。
 
-### 采集层：camera/stream.py
+### 采集层：tools/stream.py
 
 整块采集逻辑已从 app.py 抽出来，app 只做路由和互斥：
 
@@ -258,7 +258,7 @@ ffmpeg -i data/camera_tool/videos/front_xxx.avi -c copy data/camera_tool/videos/
 
 **改法**：
 
-- `camera/01_app.py` 删除，采集逻辑抽进 `camera/stream.py`（`RawMjpegStream` +
+- `camera/01_app.py` 删除，采集逻辑抽进 `tools/stream.py`（原 `camera/stream.py`，camera/ 目录随后解散）（`RawMjpegStream` +
   `V4L2Controls` + `mjpg_modes`），`templates/` 和 `run.sh` 一并删除；
 - `tools/app.py` 只留路由和互斥，预览、抓拍都直接用直通流里的 JPEG 字节，**不再 import cv2**；
 - 前端以 tools 的调试台为主体，把 01_app 的「档位切换 + 曝光/增益」搬进第二块面板

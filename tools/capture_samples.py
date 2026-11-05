@@ -1,26 +1,26 @@
 import argparse
 import logging
 import queue
-import re
 import subprocess
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
 
-RDK_DIR = Path(__file__).resolve().parents[1]
-REPO_ROOT = RDK_DIR.parent
-sys.path.insert(0, str(RDK_DIR))
+TOOLS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = TOOLS_DIR.parent
+RDK_DIR = REPO_ROOT / "rdk"
 sys.path.insert(0, str(REPO_ROOT))
+sys.path.insert(0, str(RDK_DIR))
+
+# v4l2 取流与设档统一走 rdk/camera.py
+from rdk.camera import iter_mjpeg_frames, set_format
 
 from hardware.device import START_PIN, STOP_PIN, cleanup_gpio, start_position_monitor
 
 from core.vision.fabric import prepare_camera_jpeg, warm_up_opencv
 
-JPEG_START = b"\xff\xd8"
-JPEG_END = b"\xff\xd9"
-
-logger = logging.getLogger("capture_images")
+logger = logging.getLogger("capture_samples")
 gpio_initialized = False
 
 
@@ -39,45 +39,9 @@ def start_capture_switches(event_queue, start_pin, stop_pin):
     print(f"1. GPIO 已初始化: START_PIN={start_pin}, STOP_PIN={stop_pin}")
 
 
-def run_v4l2(device, args, check=True):
-    result = subprocess.run(
-        ["v4l2-ctl", "-d", device, *args], text=True, capture_output=True, timeout=8
-    )
-    if check and result.returncode:
-        message = result.stderr or result.stdout or "v4l2-ctl failed"
-        raise RuntimeError(message.strip())
-    return result.stdout
-
-
-def read_actual_mode(device):
-    output = run_v4l2(device, ["--get-fmt-video", "--get-parm"], False)
-
-    width, height, fps = None, None, None
-    size_match = re.search(r"Width/Height\s*:\s*(\d+)\s*/\s*(\d+)", output)
-    fps_match = re.search(r"Frames per second\s*:\s*([0-9.]+)", output)
-
-    if size_match:
-        width = int(size_match.group(1))
-        height = int(size_match.group(2))
-    if fps_match:
-        fps = round(float(fps_match.group(1)))
-
-    return width, height, fps
-
-
-# 步骤 3: 设置相机为校准需要的 MJPEG 分辨率。
+# 步骤 3: 设置相机为校准需要的 MJPEG 分辨率（实际生效值以相机读回为准）。
 def configure_camera(device, width, height, fps):
-    run_v4l2(
-        device,
-        [
-            "--set-fmt-video",
-            f"width={width},height={height},pixelformat=MJPG",
-            "--set-parm",
-            str(fps),
-        ],
-    )
-
-    actual_width, actual_height, actual_fps = read_actual_mode(device)
+    actual_width, actual_height, actual_fps = set_format(device, width, height, fps)
     if actual_width != width or actual_height != height:
         raise RuntimeError(
             f"摄像头没有切到 {width}x{height}，当前实际是 {actual_width}x{actual_height}"
@@ -88,34 +52,8 @@ def configure_camera(device, width, height, fps):
     )
 
 
-def iter_mjpeg_frames(process):
-    buffer = bytearray()
-
-    while True:
-        chunk = process.stdout.read(64 * 1024)
-        if not chunk:
-            break
-
-        buffer.extend(chunk)
-        while True:
-            start = buffer.find(JPEG_START)
-            if start < 0:
-                buffer.clear()
-                break
-
-            end = buffer.find(JPEG_END, start + 2)
-            if end < 0:
-                if start:
-                    del buffer[:start]
-                break
-
-            frame = bytes(buffer[start : end + 2])
-            del buffer[: end + 2]
-            yield frame
-
-
 # 步骤 4-6: 每次 START_PIN 到 STOP_PIN 算一趟，完成两趟后结束。
-def capture_images(
+def capture_samples(
     device,
     output_dir,
     mask_dir,
@@ -263,7 +201,7 @@ def main():
 
     safety_margin = 2  # 向内迁移的距离
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    session_dir = Path(__file__).resolve().parent / "images" / timestamp
+    session_dir = REPO_ROOT / "data" / "capture_samples" / timestamp
     output_dir = session_dir
     mask_dir = session_dir / "masks"
 
@@ -286,7 +224,7 @@ def main():
     warm_up_opencv()
     print("4. OpenCV 已预热，准备等待 START_PIN")
 
-    saved = capture_images(
+    saved = capture_samples(
         args.device,
         output_dir,
         mask_dir,

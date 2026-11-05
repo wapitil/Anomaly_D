@@ -11,6 +11,7 @@ from core.vision.bpu import (
     IMAGE_WIDTH,
     BpuFeatureExtractor,
 )
+from core.vision.camera import open_camera
 from core.vision.fabric import (
     DEFAULT_COLOR_THRESHOLD,
     DEFAULT_FABRIC_POINTS,
@@ -25,7 +26,6 @@ from core.vision.patchcore import (
     make_patch_embeddings,
     make_valid_patch_grid,
 )
-from core.vision.train import open_camera
 
 logger = logging.getLogger(__name__)
 DEFECT_NAME = "布面异常"

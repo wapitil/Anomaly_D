@@ -149,7 +149,12 @@ def monitor_learn_request_file(event_queue):
         time.sleep(0.5)
 
 
-def check_all_device(event_queue):
+def start_monitors(event_queue):
+    """生产入口用：初始化 GPIO 并启动全部监听线程。
+
+    设备自检/继电器测试不在这里，见 hardware/test_hardware.py——
+    测试通过后才启动 main，main 只负责监听和事件分发。
+    """
     setup_gpio()
     logger.info("GPIO 初始化完成")
 
