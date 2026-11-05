@@ -103,7 +103,7 @@ def start_position_monitor(
         nonlocal last_position
         with lock:
             if pin == last_position:
-                logger.info("同引脚重触发（回程再过一次），忽略: pin=%s", pin)
+                logger.info("同引脚重触发，忽略: pin=%s", pin)
                 return
             last_position = pin
         event = start_event if pin == start_pin else stop_event
