@@ -1,22 +1,22 @@
 """板端生产入口。
 
 main 线程只做两件事，检测/学习的具体执行都在 pipeline/ 的工作线程里：
-1. 装配：初始化 GPIO 监听、启动流水线线程（硬件自检在 rdk/hardware/test_hardware.py，
-   测试通过后才跑 main，这里不做设备检查）；
+1. 装配：显式组装 GPIO 监听线程、启动流水线线程。硬件自检在
+   rdk/hardware/test_hardware.py，测试通过后才跑 main，这里不做设备检查；
 2. 状态机：消费事件队列（GPIO 限位/学习请求）和工作线程通知，
    决定报警灯和异常归档。
 
 线程全景：main + pipeline-worker（唯一持相机）+ GPIO 监听 x3。
 
 数据目录统一在仓库根 data/，模型在 models/：
-    data/normal/     学习采到的正常样本（建库输入）
-    data/learn/      学习期间的全帧检查图
+    data/normal/     学习采到的正常样本（建库输入，每次学习前清空）
     data/anomaly/    异常归档（待确认 / 停机 / 误报）
     models/current_memory_bank.npz   当前生效的 normal bank
 """
 
 import logging
 import sys
+import threading
 import time
 from pathlib import Path
 from queue import Empty, Queue
@@ -28,10 +28,9 @@ for path in (str(REPO_ROOT), str(RDK_DIR)):
     if path not in sys.path:
         sys.path.insert(0, path)
 
-from hardware.device import alarm_off, alarm_on, start_monitors
-
 from core.vision.image_archive import save_anomaly_images
 from pipeline.worker import PipelineWorker
+from rdk.hardware import device
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +55,7 @@ def handle_notices(notices, state):
             return
 
         if kind == "anomaly":
-            # 异常后本趟已由工作线程暂停；图片在 data/anomaly_images/待确认/，
+            # 异常后本趟已由工作线程暂停；图片在 data/anomaly/待确认/，
             # 等停机/复机命令决定归档为"停机"还是"误报"。
             state.pending_anomaly = payload
             logger.warning(
@@ -88,9 +87,7 @@ def handle_event(event, worker, state):
     """
     if event == "停机":
         if state.pending_anomaly is not None:
-            save_anomaly_images(
-                state.pending_anomaly, DATA_DIR / "anomaly_images", "停机"
-            )
+            save_anomaly_images(state.pending_anomaly, DATA_DIR / "anomaly", "停机")
             state.pending_anomaly = None
         if not state.machine_stopped:
             logger.warning("收到停机命令，停止检测并打开报警")
@@ -99,16 +96,14 @@ def handle_event(event, worker, state):
                 state.learning_active = False
                 logger.warning("当前学习已中止，需要重新发起学习")
             state.machine_stopped = True
-            alarm_on()
+            device.alarm_on()
         return
 
     if event == "复机":
         if state.pending_anomaly is not None:
-            save_anomaly_images(
-                state.pending_anomaly, DATA_DIR / "anomaly_images", "误报"
-            )
+            save_anomaly_images(state.pending_anomaly, DATA_DIR / "anomaly", "误报")
             state.pending_anomaly = None
-        alarm_off()
+        device.alarm_off()
         if state.machine_stopped:
             logger.info("收到复机命令，关闭报警并恢复检测")
             worker.start_detection()
@@ -136,6 +131,19 @@ def handle_event(event, worker, state):
     worker.forward_event(event)
 
 
+def setup_monitors(event_queue):
+    """显式组装 GPIO 监听：需要哪个起哪个，职责一目了然。
+
+    device.py 只提供监听原语；设备自检归 rdk/hardware/test_hardware.py。
+    """
+    device.setup_gpio()
+    device.start_position_monitor(event_queue)
+    threading.Thread(
+        target=device.monitor_learn_button, args=(event_queue,), daemon=True
+    ).start()
+    logger.info("GPIO 监听已启动（限位 / 学习按钮）")
+
+
 class MainState:
     """主线程持有的生产状态。检测/学习的运行细节都在工作线程里。"""
 
@@ -154,7 +162,7 @@ def main():
     worker = PipelineWorker(bank_path=BANK_PATH, data_dir=DATA_DIR, notices=notices)
     worker.start()
 
-    check_all_device(event_queue)
+    setup_monitors(event_queue)
     state = MainState()
     worker.start_detection()
 

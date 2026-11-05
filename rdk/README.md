@@ -6,10 +6,10 @@
 
 ```bash
 cd /app/huahong/20260601_pipeline   # 仓库根
-python3 rdk/main.py
+python3 main.py
 ```
 
-`rdk/main.py` 是唯一生产入口。它启动本地 RDK Server、监听 GPIO 事件，并协调学习、检测、报警和图片归档。生产运行时不要同时启动摄像头预览、拍照工具或独立 RDK Server，它们会占用相同的摄像头、GPIO 或端口。
+仓库根 `main.py` 是唯一生产入口。它组装 GPIO 监听和流水线工作线程，协调学习、检测、报警和图片归档（硬件自检见 `rdk/hardware/test_hardware.py`，测试通过后才启动 main）。生产运行时不要同时启动摄像头预览、拍照工具或独立 RDK Server，它们会占用相同的摄像头、GPIO 或端口。
 
 ## 子模块
 
@@ -17,10 +17,9 @@ python3 rdk/main.py
 | --- | --- | --- |
 | `core/vision/`（仓库根） | 布面识别、BPU 特征提取、学习建库和异常检测 | 与 PC 侧训练共用，详见 `core/vision/README.md` |
 | `hardware/` | GPIO 输入监听、报警继电器和三色灯 | 所有引脚使用 BOARD 编号 |
-| `rdk_server/` | 本地状态、设备登记、异常上报、总服务端命令轮询 | 生产时由 `main.py` 在同一进程启动 |
 | `data/` | 学习数据、检查图片和异常归档 | 目录名称直接说明数据用途 |
 | `models/` | 当前 normal bank、上一版 bank 和 BPU 模型 | 生产程序只依赖这里保留的三个文件 |
-| `tools/` | 日常联调菜单和相机调试台 | 菜单见 `run_tools.py`，相机调试/录制/体检见 `tools/app.py` |
+| `tools/` | 相机调试台 | 预览/抓拍配对/录制/体检见 `tools/app.py` |
 | `scripts/` | systemd 开机自启安装和卸载 | 部署时使用 |
 | `docs/` | 板端部署说明和示例图片 | 开机自启见 `rdk/docs/autostart.md` |
 
@@ -30,9 +29,8 @@ python3 rdk/main.py
 
 ```text
 data/
-├── normal_training_images/       通过布面筛选、实际用于建立 normal bank 的图片和 mask
-├── learning_inspection_images/   两趟学习期间保存的现场检查图片，不参与建库
-└── anomaly_images/               异常、误报、停机和布面不足测试图片
+├── normal/                       通过布面筛选、实际用于建立 normal bank 的图片和 mask
+└── anomaly/                      异常、误报、停机和布面不足测试图片
 ```
 
 详细文件结构和清理规则见 `data/README.md`。
@@ -46,8 +44,7 @@ data/
   -> 等待开始限位
   -> 标定当前布面的颜色阈值和参考颜色
   -> 连续两趟采集
-  -> 布面不足的图片只进入检查目录
-  -> 合格图片进入 normal_training_images
+  -> 合格图片进入 data/normal
   -> 建立 current_memory_bank.npz
   -> 重新启动检测器
 ```
@@ -64,8 +61,8 @@ data/
   -> 提取 layer2/layer3 特征
   -> 与 normal bank 做最近邻评分
   -> 超过阈值：保存待确认图片并上报
-  -> 收到停机：归档到 anomaly_images/停机
-  -> 收到复机：归档到 anomaly_images/误报
+  -> 收到停机：归档到 data/anomaly/停机
+  -> 收到复机：归档到 data/anomaly/误报
 ```
 
 异常最终保留原图、`320x180` 图和三联诊断图。用于接口上传的压缩框选图只在待确认阶段存在，分类完成后删除。

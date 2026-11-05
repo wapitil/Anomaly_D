@@ -18,7 +18,6 @@ RGB_GREEN_PIN = 13
 RGB_BLUE_PIN = 19
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
-LEARN_REQUEST_FLAG = PROJECT_DIR / "learn_request.flag"
 
 
 def setup_gpio():
@@ -79,34 +78,7 @@ def wait_for_trigger(pin, timeout=1000):
     return triggered_pin == pin
 
 
-# 一个线程同时检查开始和停止继电器，并把触发结果交给主程序。
-def monitor_position(event_queue, start_pin, stop_pin, start_event, stop_event):
-    previous_start = GPIO.input(start_pin)
-    previous_stop = GPIO.input(stop_pin)
-    last_position = None
-
-    while True:
-        current_start = GPIO.input(start_pin)
-        current_stop = GPIO.input(stop_pin)
-
-        start_triggered = previous_start == GPIO.HIGH and current_start == GPIO.LOW
-        stop_triggered = previous_stop == GPIO.HIGH and current_stop == GPIO.LOW
-
-        if start_triggered and last_position != start_pin:
-            last_position = start_pin
-            logger.info("开始继电器触发: pin=%s", start_pin)
-            event_queue.put(start_event)
-
-        if stop_triggered and last_position != stop_pin:
-            last_position = stop_pin
-            logger.info("停止继电器触发: pin=%s", stop_pin)
-            event_queue.put(stop_event)
-
-        previous_start = current_start
-        previous_stop = current_stop
-        time.sleep(0.02)
-
-
+# 两个引脚共用一个边沿回调；交替去重状态由锁保护（回调在 GPIO 库的线程里跑）。
 def start_position_monitor(
     event_queue,
     start_pin=START_PIN,
@@ -115,6 +87,10 @@ def start_position_monitor(
     stop_event="停止限位",
     setup_pins=True,
 ):
+    """边沿中断驱动限位监听，无常驻轮询线程。
+
+    同一引脚连触两次是抖动，忽略；两个引脚交替触发，才算完成一趟巡回。
+    """
     if start_pin == stop_pin:
         raise ValueError("开始和停止继电器不能使用同一个引脚")
 
@@ -124,13 +100,28 @@ def start_position_monitor(
         GPIO.setup(start_pin, GPIO.IN)
         GPIO.setup(stop_pin, GPIO.IN)
 
-    threading.Thread(
-        target=monitor_position,
-        args=(event_queue, start_pin, stop_pin, start_event, stop_event),
-        daemon=True,
-    ).start()
+    last_position = None
+    lock = threading.Lock()
 
-    logger.info("继电器监听已启动: start_pin=%s, stop_pin=%s", start_pin, stop_pin)
+    def on_falling(pin):
+        nonlocal last_position
+        with lock:
+            if pin == last_position:
+                logger.info("同一继电器连触，忽略（去重）: pin=%s", pin)
+                return
+            last_position = pin
+        event = start_event if pin == start_pin else stop_event
+        logger.info("%s继电器触发: pin=%s", "开始" if pin == start_pin else "停止", pin)
+        event_queue.put(event)
+
+    GPIO.add_event_detect(start_pin, GPIO.FALLING, callback=on_falling, bouncetime=200)
+    GPIO.add_event_detect(stop_pin, GPIO.FALLING, callback=on_falling, bouncetime=200)
+
+    logger.info(
+        "继电器边沿监听已启动（add_event_detect）: start_pin=%s, stop_pin=%s",
+        start_pin,
+        stop_pin,
+    )
 
 
 def monitor_learn_button(event_queue):
@@ -140,38 +131,21 @@ def monitor_learn_button(event_queue):
             event_queue.put("学习请求")
 
 
-def monitor_learn_request_file(event_queue):
-    while True:
-        if LEARN_REQUEST_FLAG.exists():
-            LEARN_REQUEST_FLAG.unlink()
-            logger.info("检测到文件学习请求")
-            event_queue.put("学习请求")
-        time.sleep(0.5)
-
-
-def start_monitors(event_queue):
-    """生产入口用：初始化 GPIO 并启动全部监听线程。
-
-    设备自检/继电器测试不在这里，见 hardware/test_hardware.py——
-    测试通过后才启动 main，main 只负责监听和事件分发。
-    """
-    setup_gpio()
-    logger.info("GPIO 初始化完成")
-
-    start_position_monitor(event_queue, setup_pins=False)
-
-    threading.Thread(
-        target=monitor_learn_button,
-        args=(event_queue,),
-        daemon=True,
-    ).start()
-
-    threading.Thread(
-        target=monitor_learn_request_file,
-        args=(event_queue,),
-        daemon=True,
-    ).start()
-
-
 def cleanup_gpio():
     GPIO.cleanup()
+
+
+if __name__ == "__main__":
+    # 单独验证限位监听：手动触发继电器，观察去重和交替触发是否符合预期。
+    import queue
+
+    logging.basicConfig(level=logging.INFO)
+    events = queue.Queue()
+    start_position_monitor(events)
+
+    try:
+        while True:
+            event = events.get()
+            print(f"收到事件: {event}")
+    except KeyboardInterrupt:
+        cleanup_gpio()

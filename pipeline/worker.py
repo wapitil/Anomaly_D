@@ -9,6 +9,7 @@
 主线程调用的方法全部是异步命令（进队列就返回），相机相关的耗时操作
 （建库、BPU 启动）都在本线程内完成，不会阻塞主线程的事件循环。
 """
+
 import logging
 import threading
 import time
@@ -16,7 +17,6 @@ from pathlib import Path
 from queue import Empty, Queue
 
 from core.vision.train import CAPTURE_INTERVAL
-
 from pipeline.detector import DetectionMode
 from pipeline.learning import LearningMode
 
@@ -29,7 +29,7 @@ class PipelineWorker(threading.Thread):
         self.bank_path = Path(bank_path)
         self.data_dir = Path(data_dir)
         self.notices = notices
-        self.interval = interval
+        self.interval = interval  # 忘记这里的间隔是干什么的
 
         self.commands = Queue()
         self.mode = None

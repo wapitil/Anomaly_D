@@ -30,7 +30,7 @@ class DetectionMode:
 
         detector = VisionDetector(
             memory_bank_path=self.bank_path,
-            anomaly_pending_dir=self.data_dir / "anomaly_images" / "待确认",
+            anomaly_pending_dir=self.data_dir / "anomaly" / "待确认",
         )
         detector.load()
         detector.open()
@@ -65,7 +65,7 @@ class DetectionMode:
 
         if status == "skipped":
             # ! 测试保存功能，不需要时可直接注释下一行。
-            save_low_fabric_images(result, self.data_dir / "anomaly_images")
+            save_low_fabric_images(result, self.data_dir / "anomaly")
             logger.info(
                 "当前画面有效布面不足，跳过异常检测: mode=%s",
                 result["fabric_mode"],

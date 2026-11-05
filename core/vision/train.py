@@ -25,7 +25,6 @@ class NormalSampleRecorder:
     def __init__(
         self,
         image_dir,
-        inspection_dir,
         learning_trips=2,
         output_size=(320, 180),
         fabric_points=DEFAULT_FABRIC_POINTS,
@@ -37,7 +36,6 @@ class NormalSampleRecorder:
         minimum_valid_patches=40,
     ):
         self.image_dir = Path(image_dir)
-        self.inspection_dir = Path(inspection_dir)
         self.learning_trips = learning_trips
         self.output_size = output_size
         self.fabric_points = tuple(fabric_points)
@@ -65,14 +63,11 @@ class NormalSampleRecorder:
         self.image_dir.mkdir(parents=True, exist_ok=True)
         self.mask_dir = self.image_dir / "masks"
         self.mask_dir.mkdir(parents=True, exist_ok=True)
-        self.inspection_dir.mkdir(parents=True, exist_ok=True)
 
         for image_path in self.image_dir.glob("normal_*.png"):
             image_path.unlink()
         for mask_path in self.mask_dir.glob("normal_*.png"):
             mask_path.unlink()
-        for image_path in self.inspection_dir.glob("trip_*/*.png"):
-            image_path.unlink()
 
         self.saved_count = 0
         self.completed_trips = 0
@@ -214,13 +209,7 @@ class NormalSampleRecorder:
             )
             return
 
-        trip_dir = self.inspection_dir / f"trip_{trip_number:02d}"
-        trip_dir.mkdir(parents=True, exist_ok=True)
-        inspection_path = trip_dir / f"frame_{frame_index:04d}_{mode}.png"
-        if not cv2.imwrite(str(inspection_path), image):
-            raise RuntimeError(f"学习检查图片保存失败: {inspection_path}")
-
-        image_path = self.image_dir / f"normal_{self.saved_count:04d}.png"
+        image_path = self.image_dir / f"trip{trip_number:02d}_{frame_index:04d}_{mode}.png"
         mask_path = self.mask_dir / image_path.name
         if not cv2.imwrite(str(image_path), image):
             raise RuntimeError(f"正常样本保存失败: {image_path}")

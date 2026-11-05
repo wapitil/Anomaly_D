@@ -30,8 +30,7 @@ class LearningMode:
     def __init__(self, data_dir, bank_path, learning_trips=2, output_size=(320, 180)):
         self.bank_path = Path(bank_path)
         self.recorder = NormalSampleRecorder(
-            image_dir=Path(data_dir) / "normal_training_images",
-            inspection_dir=Path(data_dir) / "learning_inspection_images",
+            image_dir=Path(data_dir) / "normal",
             learning_trips=learning_trips,
             output_size=output_size,
         )

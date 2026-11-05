@@ -312,9 +312,7 @@ class RawMjpegStream:
             raise ValueError("invalid video mode")
 
         self.stop()
-        self.width, self.height, self.fps = set_format(
-            self.device, width, height, fps
-        )
+        self.width, self.height, self.fps = set_format(self.device, width, height, fps)
         if prepare is not None:
             prepare()
         with self.condition:

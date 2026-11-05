@@ -31,8 +31,8 @@
 
 ```text
 项目根/
-├── data/camera_tool/camera_config.json   # 相机配对配置
-└── data/camera_tool/videos/              # 录制产物：xxx.avi → 自动转 xxx.mp4
+├── data/camera.json                      # 相机配对配置
+└── video/                                # 录制产物：xxx.avi → 自动转 xxx.mp4
 ```
 
 `app.py` 里用 `TOOLS_DIR` 的上一级推出 `ROOT_DIR`，所以整包 tools/ 可以直接拷到别的项目结构里，只要保持"tools 的上一级是项目根"。
@@ -206,8 +206,8 @@ ffmpeg -y -loglevel error \
 
 | 项 | 原版（AGV08） | 移植后（Anomaly_D） |
 | --- | --- | --- |
-| 配置目录 | `deploy/camera_config.json` | `data/camera_tool/camera_config.json` |
-| 视频目录 | `video/raw/` | `data/camera_tool/videos/` |
+| 配置目录 | `deploy/camera_config.json` | `data/camera.json` |
+| 视频目录 | `video/raw/` | `video/` |
 | 导入方式 | 仅支持直接运行 | 双模式：`python3 tools/app.py` 和 `python3 -m tools.app` 都能启动 |
 | 启动参数 | 端口写死 8080 | `--host/--port`（默认 0.0.0.0:8080，可用 `PORT` 环境变量） |
 
@@ -236,10 +236,10 @@ ffmpeg -y -loglevel error \
 | 停止录制时偶发"当前没有录制任务" | 前端可能并发发两次 stop，第一次还在等 ffmpeg 收尾，第二次看到 `proc=None` | `Recorder` 加锁，收尾串行化 |
 | 不知道视频存哪 | 只打在启动日志里 | 页面底部直接显示目录，停止时的日志/返回值带完整路径 |
 
-录制文件位置：**`data/camera_tool/videos/`**（项目根下）。文件先写成 `.avi`，正常停止后 `Camera.remux()` 用 `ffmpeg -c copy` 转成同名 `.mp4` 并删掉 avi。异常中断时 avi 会留在原地，能打开就手动转一次：
+录制文件位置：**`video/`**（项目根下）。文件先写成 `.avi`，正常停止后 `Camera.remux()` 用 `ffmpeg -c copy` 转成同名 `.mp4` 并删掉 avi。异常中断时 avi 会留在原地，能打开就手动转一次：
 
 ```bash
-ffmpeg -i data/camera_tool/videos/front_xxx.avi -c copy data/camera_tool/videos/front_xxx.mp4
+ffmpeg -i video/front_xxx.avi -c copy video/front_xxx.mp4
 ```
 
 ---

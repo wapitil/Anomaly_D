@@ -368,11 +368,11 @@ class VisionDetector:
 
 
 def main():
-    # 手动单帧检测冒烟入口：模型和数据都在 rdk/ 侧
-    rdk_dir = Path(__file__).resolve().parents[2] / "rdk"
+    # 手动单帧检测冒烟入口：模型和数据都在仓库根
+    repo_root = Path(__file__).resolve().parents[2]
     detector = VisionDetector(
-        memory_bank_path=rdk_dir / "models" / "current_memory_bank.npz",
-        anomaly_pending_dir=rdk_dir / "data" / "anomaly_images" / "待确认",
+        memory_bank_path=repo_root / "models" / "current_memory_bank.npz",
+        anomaly_pending_dir=repo_root / "data" / "anomaly" / "待确认",
     )
     detector.load()
     detector.open()

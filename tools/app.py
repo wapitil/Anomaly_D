@@ -9,8 +9,8 @@
 三者都独占摄像头，所以在路由层用一把锁串起来：谁在跑，另一个就只能排队或先被停掉。
 
 目录约定（配置与录制产物都在项目根，不在 tools 里面）:
-    data/camera_tool/camera_config.json   相机配对配置
-    video/                                录制出的原视频
+    data/camera.json                     相机配对配置
+    video/                               录制出的原视频
 """
 
 import argparse
@@ -49,11 +49,10 @@ logging.basicConfig(
 )
 log = logging.getLogger("CAMERA")
 
-CONFIG_DIR = REPO_ROOT / "data" / "camera_tool"  # 调试配置单独放
-CONFIG_FILE = CONFIG_DIR / "camera_config.json"
+CONFIG_FILE = REPO_ROOT / "data" / "camera.json"  # 相机配对配置
 VIDEO_DIR = REPO_ROOT / "video"  # 原视频统一放这里
 
-CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
 VIDEO_DIR.mkdir(parents=True, exist_ok=True)
 
 app = Flask(__name__, template_folder=str(TOOLS_DIR / "templates"))
