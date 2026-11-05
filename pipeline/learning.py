@@ -1,9 +1,9 @@
-"""学习模式：限位触发两趟正常样本采集，结束后重建 normal bank。
+"""学习模式：出发/到达信号夹住的整趟行程采正常样本，结束后重建 normal bank。
 
 本模块只描述"学习这一趟怎么跑"，线程调度由 worker.py 负责：
 - prepare()     归档旧 bank、清空样本目录、提前打开并预热相机；
-- handle()      处理开始/停止限位事件，两趟全部完成时返回 True；
-- tick()        每个 0.5s 周期采一帧（11s 延时和颜色标定由 recorder 内部处理）；
+- handle()      处理出发/到达事件，两趟全部完成时返回 True；
+- tick()        每个 0.5s 周期采一帧（颜色标定由 recorder 内部处理）；
 - build_bank()  用采到的样本重建 normal bank（耗时操作，跑在工作线程里）；
 - close()       释放相机。
 """
@@ -38,17 +38,17 @@ class LearningMode:
     def prepare(self):
         archive_current_bank(self.bank_path)
         self.recorder.prepare_learning()
-        logger.info("学习模式已就绪，等待开始限位触发: %s", self.recorder.image_dir)
+        logger.info("学习模式已就绪，等待车离开出发位: %s", self.recorder.image_dir)
 
     def handle(self, event):
-        """处理限位事件；两趟全部采集完成时返回 True。"""
-        if event == "开始限位":
+        """处理位置事件；两趟全部采集完成时返回 True。"""
+        if event == "出发":
             if not self.recorder.is_recording:
                 self.recorder.start_recording()
-                logger.info("开始限位触发，开始本趟固定周期学习")
+                logger.info("车已出发，开始本趟固定周期学习")
             return False
 
-        if event == "停止限位":
+        if event == "到达":
             if not self.recorder.is_recording:
                 return False
             if not self.recorder.finish_trip():
@@ -56,7 +56,7 @@ class LearningMode:
             if self.recorder.is_complete():
                 return True
             logger.info(
-                "第 %d/%d 趟学习完成，等待开始限位触发下一趟",
+                "第 %d/%d 趟学习完成，等待下一趟出发",
                 self.recorder.completed_trips,
                 self.recorder.learning_trips,
             )

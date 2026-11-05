@@ -88,7 +88,7 @@ class VisionDetector:
     def open(self):
         self.cap = open_camera()
 
-        # 检测器在开始限位触发前已经完成摄像头预热。
+        # 检测器在车出发前已经完成摄像头预热。
         for _ in range(5):
             self.cap.read()
 

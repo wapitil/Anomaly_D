@@ -25,6 +25,6 @@ bash pc/training/build_extractor.sh
 
 ## 相关代码
 
-- `core/vision/train.py` — `NormalSampleRecorder`，按限位信号录制正常样本（板端和 PC 连 USB 摄像头都能用）
+- `core/vision/train.py` — `NormalSampleRecorder`，按出发/到达信号录制正常样本（板端和 PC 连 USB 摄像头都能用）
 - `core/vision/patchcore.py` — 特征库构建与异常打分
 - `core/vision/bpu.py` — 特征提取，依赖编译好的 `hb_feature_extractor`

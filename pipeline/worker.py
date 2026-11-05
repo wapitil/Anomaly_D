@@ -55,7 +55,7 @@ class PipelineWorker(threading.Thread):
         self.commands.put(("stop_all", None))
 
     def forward_event(self, event):
-        """把开始/停止限位事件转给当前模式。"""
+        """把出发/到达事件转给当前模式。"""
         self.commands.put(("event", event))
 
     def shutdown(self, timeout=5.0):
@@ -148,13 +148,13 @@ class PipelineWorker(threading.Thread):
             if mode.handle(event):
                 self._finish_learning(mode)
         elif isinstance(mode, DetectionMode):
-            if event == "开始限位":
+            if event == "出发":
                 mode.begin_trip()
                 self.next_tick = time.monotonic()
-            elif event == "停止限位":
+            elif event == "到达":
                 mode.end_trip()
         else:
-            logger.info("限位触发但没有活动模式，忽略: %s", event)
+            logger.info("收到位置事件但没有活动模式，忽略: %s", event)
 
     def _finish_learning(self, mode):
         # 学习结束先释放相机，再跑耗时的建库，最后直接恢复检测。

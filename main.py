@@ -3,7 +3,7 @@
 main 线程只做两件事，检测/学习的具体执行都在 pipeline/ 的工作线程里：
 1. 装配：显式组装 GPIO 监听线程、启动流水线线程。硬件自检在
    rdk/hardware/test_hardware.py，测试通过后才跑 main，这里不做设备检查；
-2. 状态机：消费事件队列（GPIO 限位/学习请求）和工作线程通知，
+2. 状态机：消费事件队列（GPIO 位置事件/学习请求）和工作线程通知，
    决定报警灯和异常归档。
 
 线程全景：main + pipeline-worker（唯一持相机）+ GPIO 监听 x3。
@@ -80,7 +80,7 @@ def handle_notices(notices, state):
 
 
 def handle_event(event, worker, state):
-    """主线程状态机：停机/复机在本地处置，限位事件转给工作线程。
+    """主线程状态机：停机/复机在本地处置，位置事件转给工作线程。
 
     停机/复机事件目前没有来源（server 已移入 rdk/backup/），保留分支以便
     后续重新接入命令通道时无需改动。
@@ -124,10 +124,10 @@ def handle_event(event, worker, state):
         # 学习要占用相机：工作线程会先释放检测相机再准备学习。
         worker.start_learning()
         state.learning_active = True
-        logger.info("收到学习请求，等待开始限位触发")
+        logger.info("收到学习请求，等待车离开出发位")
         return
 
-    # 开始限位 / 停止限位：按当前模式（检测或学习）在工作线程内处理
+    # 出发 / 到达：按当前模式（检测或学习）在工作线程内处理
     worker.forward_event(event)
 
 
@@ -141,7 +141,7 @@ def setup_monitors(event_queue):
     threading.Thread(
         target=device.monitor_learn_button, args=(event_queue,), daemon=True
     ).start()
-    logger.info("GPIO 监听已启动（限位 / 学习按钮）")
+    logger.info("GPIO 监听已启动（出发位 / 停车位 / 学习按钮）")
 
 
 class MainState:

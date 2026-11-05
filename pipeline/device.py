@@ -74,18 +74,24 @@ def wait_for_trigger(pin, timeout=1000):
     return triggered_pin == pin
 
 
-# 两个引脚共用一个边沿回调；交替去重状态由锁保护（回调在 GPIO 库的线程里跑）。
+# 两个引脚都注册双边沿，方向在回调里按电平自己判：板端实测 GPIOPin 的边沿过滤
+# 不可靠（只注册 RISING 时收不到松开），而 BOTH 能把所有跳变送到回调。
+# 交替去重状态由锁保护（回调在 GPIO 库的线程里跑）。
 def start_position_monitor(
     event_queue,
     start_pin=START_PIN,
     stop_pin=STOP_PIN,
-    start_event="开始限位",
-    stop_event="停止限位",
+    start_event="出发",
+    stop_event="到达",
     setup_pins=True,
 ):
-    """边沿中断驱动限位监听，无常驻轮询线程。
+    """位置监听：边沿中断驱动，无常驻轮询线程。
 
-    同一引脚连触两次是抖动，忽略；两个引脚交替触发，才算完成一趟巡回。
+    两个引脚都报双边沿，方向在这里按电平判：
+      - 3 号出发位：车停着时信号一直是被遮住的低电平，变回高电平（车离开）才算出发；
+      - 5 号停车位：平时空着是高电平，变成低电平（车头掠过）才算到达。
+
+    车停在停车位外侧，开出停车位回程时还会再掠一次 5 号，同引脚连触忽略。
     """
     if start_pin == stop_pin:
         raise ValueError("开始和停止继电器不能使用同一个引脚")
@@ -99,22 +105,35 @@ def start_position_monitor(
     last_position = None
     lock = threading.Lock()
 
-    def on_falling(pin):
+    # 每个引脚：要发的事件、正常触发的日志、被判重时的日志
+    labels = {
+        start_pin: (start_event, "车离开出发位（%s号）", "出发位重复触发（%s号），忽略"),
+        stop_pin: (stop_event, "车到停车位（%s号）", "停车位又过了一次（%s号），忽略"),
+    }
+
+    def on_edge(pin):
         nonlocal last_position
+        event, message, skip = labels[pin]
+        level = GPIO.input(pin)
+        if pin == start_pin:
+            if not level:  # 车还停在出发位上，不算离开
+                return
+        elif level:  # 车还没到，只是掠过后的松开
+            return
         with lock:
             if pin == last_position:
-                logger.info("同引脚重触发，忽略: pin=%s", pin)
+                logger.info(skip, pin)
                 return
             last_position = pin
-        event = start_event if pin == start_pin else stop_event
-        logger.info("%s继电器触发: pin=%s", "开始" if pin == start_pin else "停止", pin)
+        logger.info(message, pin)
         event_queue.put(event)
 
-    GPIO.add_event_detect(start_pin, GPIO.FALLING, callback=on_falling, bouncetime=200)
-    GPIO.add_event_detect(stop_pin, GPIO.FALLING, callback=on_falling, bouncetime=200)
+    # 双边沿全收，方向在回调里按电平判；bouncetime 只负责压住机械抖动
+    GPIO.add_event_detect(start_pin, GPIO.BOTH, callback=on_edge, bouncetime=200)
+    GPIO.add_event_detect(stop_pin, GPIO.BOTH, callback=on_edge, bouncetime=500)
 
     logger.info(
-        "继电器边沿监听已启动（add_event_detect）: start_pin=%s, stop_pin=%s",
+        "位置监听已就绪：%s号 出发位（车离开时触发），%s号 停车位（车到达时触发）",
         start_pin,
         stop_pin,
     )
@@ -132,7 +151,7 @@ def cleanup_gpio():
 
 
 if __name__ == "__main__":
-    # 单独验证限位监听：手动触发继电器，观察去重和交替触发是否符合预期。
+    # 单独验证位置监听：让车跑一趟巡检，观察事件和去重是否符合预期。
     import queue
 
     logging.basicConfig(

@@ -30,7 +30,7 @@ class NormalSampleRecorder:
         fabric_points=DEFAULT_FABRIC_POINTS,
         color_threshold=DEFAULT_COLOR_THRESHOLD,
         safety_margin=0,
-        start_delay_seconds=11,
+        start_delay_seconds=0,
         calibration_frames=5,
         minimum_fabric_ratio=0.80,
         minimum_valid_patches=40,
@@ -80,13 +80,17 @@ class NormalSampleRecorder:
         self.fabric_colors = None
         self._cap = open_camera()
 
-        # 摄像头在开始限位触发前预热，首帧延迟不会改变学习帧号。
+        # 摄像头在车出发前预热，首帧延迟不会改变学习帧号。
         for _ in range(5):
             self._cap.read()
         logger.info("正常学习目录已准备: %s", self.image_dir)
 
     def start_recording(self):
-        """开始限位触发后，从第 0 帧开始记录本趟。"""
+        """车离开出发位后开始记录本趟。
+
+        出发事件本身就代表「车动了」，起点停留段已被排除在窗口外，所以默认
+        不再需要延时；start_delay_seconds 只在需要避开起步抖动的现场用。
+        """
         if self.is_recording:
             return
 
@@ -94,14 +98,14 @@ class NormalSampleRecorder:
         self.is_recording = True
         self._recording_starts_at = time.monotonic() + self.start_delay_seconds
         logger.info(
-            "第 %d/%d 趟将在 %.1f 秒后开始学习",
+            "第 %d/%d 趟开始学习（延时 %.1f 秒）",
             self.completed_trips + 1,
             self.learning_trips,
             self.start_delay_seconds,
         )
 
     def finish_trip(self):
-        """停止限位触发后结束本趟，并保存这一趟的完整布面判断结果。"""
+        """车到停车位后结束本趟，并保存这一趟的完整布面判断结果。"""
         self.is_recording = False
         self._recording_starts_at = None
 
@@ -134,7 +138,7 @@ class NormalSampleRecorder:
             self._cap = None
 
     def capture_once(self):
-        """固定周期到达时拍一张，处理结束后主循环继续接收限位事件。"""
+        """固定周期到达时拍一张，处理结束后主循环继续接收位置事件。"""
         if time.monotonic() < self._recording_starts_at:
             self._cap.grab()
             return

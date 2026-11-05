@@ -1,8 +1,8 @@
-"""检测模式：持有 VisionDetector，在限位区间内按固定周期检测一帧。
+"""检测模式：持有 VisionDetector，在出发到到达之间按固定周期检测一帧。
 
 本模块只描述"检测这一趟怎么跑"，线程调度由 worker.py 负责：
 - open()       加载 normal bank、启动 BPU、打开相机（bank 不存在时返回 False）；
-- begin_trip() 开始限位触发后本趟允许取帧；
+- begin_trip() 车离开出发位后本趟允许取帧；
 - tick()       每个 0.5s 周期执行一次 detect_once，异常时返回结果并暂停本趟；
 - close()      释放相机和 BPU 常驻进程。
 """
@@ -43,15 +43,15 @@ class DetectionMode:
 
     def begin_trip(self):
         if self.paused:
-            logger.warning("本趟检测已暂停，忽略开始限位，等待复机命令")
+            logger.warning("本趟检测已暂停，忽略这次出发，等待复机命令")
             return
         self.trip_active = True
-        logger.info("开始限位触发，开始本趟正式检测")
+        logger.info("车已出发，开始本趟正式检测")
 
     def end_trip(self):
         if self.trip_active:
             self.trip_active = False
-            logger.info("停止限位触发，本趟正式检测结束")
+            logger.info("车已到停车位，本趟正式检测结束")
 
     def resume(self):
         if self.paused:
