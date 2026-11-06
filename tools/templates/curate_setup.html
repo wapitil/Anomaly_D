@@ -39,9 +39,43 @@
     flex-wrap: wrap;
   }
 
-  h1 { font-size: 15px; font-weight: 500; margin: 0; }
-  .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
-  .meta code { font-size: 11px; color: var(--ink); }
+  h1 { font-size: 15px; font-weight: 500; margin: 0 0 10px; }
+
+  .head-main { flex: 1; min-width: 0; }
+
+  /* 路径栏：输入框和两个按钮拼成一条，像在终端里换目录 */
+  .dirbar { display: flex; align-items: stretch; max-width: 760px; }
+
+  .dirbar input {
+    flex: 1;
+    min-width: 0;
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: var(--ink);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-right: 0;
+    border-radius: 3px 0 0 3px;
+    padding: 5px 9px;
+  }
+
+  .dirbar input::placeholder { color: var(--muted); }
+  .dirbar input:focus-visible { outline: 2px solid var(--indigo); outline-offset: -1px; }
+
+  .dirbar .go { border-radius: 0; }
+  .dirbar .up { border-radius: 0 3px 3px 0; border-left: 0; color: var(--muted); }
+
+  .shortcuts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .shortcuts[hidden] { display: none; }
+
+  .shortcuts button {
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--panel);
+    border-color: transparent;
+    padding: 3px 8px;
+  }
+  .shortcuts button:hover { color: var(--ink); border-color: var(--line); }
 
   .bank { text-align: right; font-size: 12px; color: var(--muted); }
   .bank b { color: var(--ink); font-weight: 500; }
@@ -99,6 +133,19 @@
 
   .video .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .video .size, .video .time { color: var(--muted); font-size: 11px; flex-shrink: 0; }
+
+  .dirs { margin-top: 18px; }
+  .dirs h3 { font-size: 11px; font-weight: 400; color: var(--muted); margin: 0 0 6px; }
+  .dirs .row { display: flex; flex-wrap: wrap; gap: 6px; }
+
+  .dirs button {
+    font-size: 12px;
+    padding: 4px 9px;
+    background: var(--panel);
+    border-color: transparent;
+  }
+  .dirs button:hover { border-color: var(--muted); }
+  .dirs .more { color: var(--muted); font-size: 11px; align-self: center; }
 
   aside {
     width: clamp(300px, 32vw, 420px);
@@ -162,9 +209,15 @@
 <body>
 
 <header>
-  <div>
+  <div class="head-main">
     <h1>正常样本 · 第一步：选视频抽帧</h1>
-    <div class="meta">视频目录 <code id="video-dir">—</code>　·　抽帧后会进到挑图页面</div>
+    <form class="dirbar" id="dirbar" autocomplete="off">
+      <input id="dir-input" type="text" spellcheck="false"
+             placeholder="/media/usb/rec" aria-label="视频目录">
+      <button class="go" type="submit">打开</button>
+      <button class="up" type="button" id="dir-up" title="回到上一级目录">上一级</button>
+    </form>
+    <div class="shortcuts" id="shortcuts" hidden></div>
   </div>
   <div class="bank" id="bank">bank：—</div>
 </header>
@@ -173,6 +226,10 @@
   <section class="videos">
     <h2>可用视频</h2>
     <div id="video-list"><p class="empty">加载中…</p></div>
+    <div class="dirs" id="dirs" hidden>
+      <h3>子目录</h3>
+      <div class="row" id="dir-list"></div>
+    </div>
   </section>
 
   <aside>
@@ -220,37 +277,135 @@
 </section>
 
 <script>
-  var state = { videos: [], selected: null, running: false, poll: null };
+  var state = { dir: '', parent: null, videos: [], selected: null, running: false, poll: null };
 
   var startButton = document.getElementById('start');
   var stopButton = document.getElementById('stop');
   var progressBox = document.getElementById('progress');
   var bar = document.getElementById('bar');
+  var dirInput = document.getElementById('dir-input');
+  var upButton = document.getElementById('dir-up');
 
   function fmtMb(mb) { return mb >= 1024 ? (mb / 1024).toFixed(2) + ' GB' : mb.toFixed(1) + ' MB'; }
 
-  function renderVideos() {
+  function esc(text) {
+    return String(text == null ? '' : text).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function renderShortcuts(items) {
+    var box = document.getElementById('shortcuts');
+    box.innerHTML = '';
+    items.forEach(function (item) {
+      if (item.dir === state.dir) return;
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = item.label;
+      button.title = item.dir;
+      button.addEventListener('click', function () {
+        if (!state.running) loadVideos(item.dir);
+      });
+      box.appendChild(button);
+    });
+    box.hidden = !box.children.length;
+  }
+
+  function renderVideos(data) {
     var box = document.getElementById('video-list');
     box.innerHTML = '';
-    if (!state.videos.length) {
-      box.innerHTML = '<p class="empty">这个目录里没有视频文件。</p>';
+    if (!data.exists) {
+      box.innerHTML = '<p class="empty">目录不存在：<code>' + esc(data.dir) + '</code><br>' +
+        (data.error ? esc(data.error) + '<br>' : '') +
+        '在上面输入框里改成实际路径，回车打开。</p>';
       return;
     }
-    state.videos.forEach(function (video) {
+    if (!data.videos.length) {
+      box.innerHTML = '<p class="empty">这个目录里没有视频文件' +
+        ((data.dirs && data.dirs.length) ? '，从下面挑个子目录进去看看。' : '。') + '</p>';
+      return;
+    }
+    data.videos.forEach(function (video) {
       var button = document.createElement('button');
       button.className = 'video';
       button.setAttribute('aria-selected', String(state.selected === video.name));
-      button.innerHTML = '<span class="name">' + video.name + '</span>' +
-        '<span class="size">' + fmtMb(video.size_mb) + '</span>' +
-        '<span class="time">' + video.mtime + '</span>';
+
+      var name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = video.name;
+
+      var size = document.createElement('span');
+      size.className = 'size';
+      size.textContent = fmtMb(video.size_mb);
+
+      var time = document.createElement('span');
+      time.className = 'time';
+      time.textContent = video.mtime;
+
+      button.appendChild(name);
+      button.appendChild(size);
+      button.appendChild(time);
       button.addEventListener('click', function () {
         if (state.running) return;
         state.selected = video.name;
         startButton.disabled = false;
-        renderVideos();
+        renderVideos(data);
       });
       box.appendChild(button);
     });
+  }
+
+  function renderDirs(data) {
+    var wrap = document.getElementById('dirs');
+    var row = document.getElementById('dir-list');
+    row.innerHTML = '';
+    if (!data.exists || !(data.dirs || []).length) {
+      wrap.hidden = true;
+      return;
+    }
+    data.dirs.forEach(function (name) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = name + '/';
+      button.addEventListener('click', function () {
+        if (state.running) return;
+        loadVideos(state.dir.replace(/\/+$/, '') + '/' + name);
+      });
+      row.appendChild(button);
+    });
+    if (data.dirs_more) {
+      var more = document.createElement('span');
+      more.className = 'more';
+      more.textContent = '另有 ' + data.dirs_more + ' 个没列出，直接输路径';
+      row.appendChild(more);
+    }
+    wrap.hidden = false;
+  }
+
+  function renderDir(data) {
+    state.dir = data.dir || '';
+    state.parent = data.parent || null;
+    // 正在输入时不要被后台返回覆盖掉
+    if (document.activeElement !== dirInput) dirInput.value = state.dir;
+    upButton.disabled = !state.parent;
+    if (!data.exists) {
+      state.selected = null;
+      startButton.disabled = true;
+    }
+    renderShortcuts(data.shortcuts || []);
+    renderVideos(data);
+    renderDirs(data);
+  }
+
+  function loadVideos(dir) {
+    var query = dir ? ('?dir=' + encodeURIComponent(dir)) : '';
+    document.getElementById('video-list').innerHTML = '<p class="empty">读取中…</p>';
+    document.getElementById('error').hidden = true;
+    state.selected = null;
+    startButton.disabled = true;
+    return fetch('/api/videos' + query)
+      .then(function (r) { return r.json(); })
+      .then(renderDir);
   }
 
   function renderBatches(batches) {
@@ -357,17 +512,16 @@
     fetch('/api/job/stop', { method: 'POST' });
   });
 
-  fetch('/api/videos').then(function (r) { return r.json(); }).then(function (data) {
-    state.videos = data.videos || [];
-    document.getElementById('video-dir').textContent = data.dir || '—';
-    if (data.exists === false) {
-      document.getElementById('video-list').innerHTML =
-        '<p class="empty">视频目录不存在：<code>' + (data.dir || '') + '</code><br>' +
-        '启动时加 --video-dir 指定，例如 <code>python3 tools/curate_app.py --video-dir /media/usb/rec</code></p>';
-      return;
-    }
-    renderVideos();
+  document.getElementById('dirbar').addEventListener('submit', function (event) {
+    event.preventDefault();
+    if (!state.running) loadVideos(dirInput.value.trim());
   });
+
+  upButton.addEventListener('click', function () {
+    if (!state.running && state.parent) loadVideos(state.parent);
+  });
+
+  loadVideos('');
 
   fetch('/api/batches').then(function (r) { return r.json(); }).then(function (data) {
     renderBatches(data.batches || []);

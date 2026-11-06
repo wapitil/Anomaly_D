@@ -2,10 +2,10 @@
 
 跑法:
     python3 tools/curate_app.py
-    python3 tools/curate_app.py --video-dir /media/usb/rec --port 8010
 
---video-dir 不给时默认用仓库根的 video/（tools/app.py 录制就落在这里）。
-目录不存在也不影响启动，页面上会提示当前找的是哪个路径。
+视频目录不钉在启动参数里：页面顶部有路径栏，可以直接输入、点上一级、点子目录进去。
+--video-dir 只决定“启动时打开哪个”，不给就沿用上次页面上用过的目录，
+再没有才回到仓库根的 video/（tools/app.py 录制就落在这里）。
 
 浏览器打开 http://<板子IP>:8010/ ，三个页面一步接一步：
     1. 选视频、定抽帧间隔 → 后台抽原图 + 去重 + 算指标
@@ -45,6 +45,7 @@ app = Flask(__name__, template_folder=str(TOOLS_DIR / "templates"))
 BATCH_ROOT = REPO_ROOT / "data" / "HB_APP"
 VIDEO_DIR = REPO_ROOT / "video"
 BANK_PATH = REPO_ROOT / "models" / "cur_feat.npz"
+LAST_DIR_FILE = None  # 启动时按 --batch-root 定位，用来记住页面上选过的目录
 
 VIDEO_SUFFIX = {".mp4", ".avi", ".mkv", ".mov", ".ts", ".mjpg", ".m4v"}
 
@@ -393,26 +394,115 @@ def page_curate():
     return render_template("curate.html")
 
 
+def resolve_video_dir(raw):
+    """页面输入的目录：支持 ~、带引号的粘贴、相对路径（相对当前目录）。
+
+    解析失败不抛错，交给 is_dir() 判否，页面会显示"不存在"并让你接着改。
+    """
+    text = (raw or "").strip().strip("'\"")
+    if not text:
+        return Path(VIDEO_DIR)
+    try:
+        path = Path(text).expanduser()
+    except RuntimeError:  # 无法展开的 ~someuser
+        path = Path(text)
+    if not path.is_absolute():
+        path = Path(VIDEO_DIR) / path
+    try:
+        return path.resolve()
+    except OSError:
+        return path
+
+
+def remember_dir(path):
+    """记住页面上选过的目录，下次重启不用重输（--video-dir 显式给出时以它为准）。"""
+    if LAST_DIR_FILE is None:
+        return
+    try:
+        Path(LAST_DIR_FILE).write_text(json.dumps(str(path)), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def video_shortcuts():
+    """板上最可能放素材的几个位置，页面上做成一排可点的入口。"""
+    items = []
+    seen = set()
+    for label, path in (
+        ("仓库 video/", REPO_ROOT / "video"),
+        ("用户目录", Path.home()),
+        ("/media", Path("/media")),
+        ("/mnt", Path("/mnt")),
+        ("/data", Path("/data")),
+    ):
+        try:
+            resolved = path.expanduser().resolve()
+        except (OSError, RuntimeError):
+            continue
+        key = str(resolved)
+        if key in seen or not resolved.is_dir():
+            continue
+        seen.add(key)
+        items.append({"label": label, "dir": key})
+    return items
+
+
 @app.get("/api/videos")
 def api_videos():
+    global VIDEO_DIR
+
+    raw = request.args.get("dir")
+    if raw is not None:
+        VIDEO_DIR = resolve_video_dir(raw)
+        logger.info("视频目录切换为: %s", VIDEO_DIR)
+        remember_dir(VIDEO_DIR)
+
     directory = Path(VIDEO_DIR)
-    if not directory.is_dir():
-        return jsonify({"dir": str(directory), "exists": False, "videos": []})
+    payload = {
+        "dir": str(directory),
+        "parent": str(directory.parent) if directory.parent != directory else None,
+        "exists": directory.is_dir(),
+        "videos": [],
+        "dirs": [],
+        "dirs_more": 0,
+        "shortcuts": video_shortcuts(),
+    }
+    if not payload["exists"]:
+        return jsonify(payload)
+
     videos = []
-    for path in sorted(directory.iterdir()):
-        if path.suffix.lower() not in VIDEO_SUFFIX or not path.is_file():
+    dirs = []
+    try:
+        entries = sorted(directory.iterdir())
+    except OSError as error:
+        payload["exists"] = False
+        payload["error"] = f"读不了这个目录：{error.strerror or error}"
+        return jsonify(payload)
+
+    for path in entries:
+        if path.name.startswith("."):
             continue
-        stat = path.stat()
+        try:
+            if path.is_dir():
+                dirs.append(path.name)
+                continue
+            if path.suffix.lower() not in VIDEO_SUFFIX:
+                continue
+            stat = path.stat()
+        except OSError:
+            continue
         videos.append(
             {
                 "name": path.name,
                 "size_mb": round(stat.st_size / 1024 / 1024, 1),
-                "mtime": datetime.fromtimestamp(stat.st_mtime).strftime(
-                    "%m-%d %H:%M"
-                ),
+                "mtime": datetime.fromtimestamp(stat.st_mtime).strftime("%m-%d %H:%M"),
             }
         )
-    return jsonify({"dir": str(directory), "exists": True, "videos": videos})
+
+    payload["dirs"] = dirs[:80]
+    payload["dirs_more"] = max(0, len(dirs) - 80)
+    payload["videos"] = videos
+    return jsonify(payload)
 
 
 @app.get("/api/batches")
@@ -462,6 +552,8 @@ def api_extract():
     name = payload.get("video")
     if not name:
         return jsonify({"ok": False, "error": "没有选视频"}), 400
+    if Path(name).name != name:
+        return jsonify({"ok": False, "error": f"只接受文件名，不带路径: {name}"}), 400
 
     video_path = Path(VIDEO_DIR) / name
     if not video_path.is_file():
@@ -581,13 +673,13 @@ def local_ipv4s():
 
 
 def main():
-    global BATCH_ROOT, VIDEO_DIR
+    global BATCH_ROOT, VIDEO_DIR, LAST_DIR_FILE
 
     parser = argparse.ArgumentParser(description="正常样本一条龙（抽帧 / 挑图 / 建库）")
     parser.add_argument(
         "--video-dir",
-        default=str(VIDEO_DIR),
-        help="视频目录，页面上从这里选视频（默认仓库根的 video/）",
+        default=None,
+        help="启动时打开的视频目录；不给就用上次页面上用过的，再没有就仓库根 video/",
     )
     parser.add_argument(
         "--batch-root", default=str(BATCH_ROOT), help="批次输出根目录"
@@ -598,15 +690,23 @@ def main():
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 
-    VIDEO_DIR = Path(args.video_dir).expanduser().resolve()
     BATCH_ROOT = Path(args.batch_root).expanduser().resolve()
     BATCH_ROOT.mkdir(parents=True, exist_ok=True)
+    LAST_DIR_FILE = BATCH_ROOT / ".video_dir"
+
+    if args.video_dir:
+        VIDEO_DIR = Path(args.video_dir).expanduser().resolve()
+    else:
+        remembered = read_json(LAST_DIR_FILE, None)
+        if isinstance(remembered, str) and Path(remembered).is_dir():
+            VIDEO_DIR = Path(remembered)
+        else:
+            VIDEO_DIR = REPO_ROOT / "video"
 
     logger.info("视频目录: %s", VIDEO_DIR)
     if not VIDEO_DIR.is_dir():
-        logger.warning("视频目录不存在，页面会提示；用 --video-dir 指定实际路径")
+        logger.warning("视频目录不存在，页面上改一下路径即可")
 
-    logger.info("视频目录: %s", VIDEO_DIR)
     logger.info("批次目录: %s", BATCH_ROOT)
     logger.info("bank 路径: %s（%s）", BANK_PATH, "已存在" if BANK_PATH.exists() else "尚无")
 
