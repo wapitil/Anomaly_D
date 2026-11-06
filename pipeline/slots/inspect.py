@@ -11,7 +11,7 @@
 import logging
 from pathlib import Path
 
-from vision.detector import VisionDetector, save_low_fabric_images
+from vision.detector import VisionDetector
 
 logger = logging.getLogger(__name__)
 
@@ -61,33 +61,22 @@ class InspectSlot:
     def decide(self):
         """执行一次检测。返回异常结论（交给主循环上报），正常返回 None。"""
         result = self.detector.detect_once()
-        status = result["status"]
 
-        if status == "skipped":
-            # ! 测试保存功能，不需要时可直接注释下一行。
-            save_low_fabric_images(result, self.data_dir / "anomaly")
-            logger.info(
-                "当前画面有效布面不足，跳过异常检测: mode=%s",
-                result["fabric_mode"],
-            )
-            return None
-
-        if status == "anomaly":
+        if result["status"] == "anomaly":
             # 第一次异常后暂停本趟，等主循环收到停机或复机命令再恢复。
             self.paused = True
             logger.warning(
-                "PatchCore 检测到异常: score=%.6f threshold=%.6f valid_patches=%d",
+                "检测到异常: score=%.6f threshold=%.6f box=%s",
                 result["score"],
                 result["threshold"],
-                result["valid_patch_count"],
+                result["anomaly_box"],
             )
             return result
 
         logger.info(
-            "PatchCore 检测正常: score=%.6f threshold=%.6f valid_patches=%d",
+            "检测正常: score=%.6f threshold=%.6f",
             result["score"],
             result["threshold"],
-            result["valid_patch_count"],
         )
         return None
 

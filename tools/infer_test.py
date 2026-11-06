@@ -7,7 +7,7 @@
     python3 tools/infer_test.py --camera --seconds 40
 
 用途:
-    1. 验证 bank 加载 → 布面判断 → BPU 提特征 → 最近邻 → 出图 整条链路
+    1. 验证 bank 加载 → 整帧缩放 → BPU 提特征 → 最近邻 → 出图 整条链路
     2. 逐帧打印分数时间线，顺带测单帧推理耗时（决定检测节奏用）
     3. 原型验证"瞬态亮点过滤": 相邻检测帧里异常框位移大的判为疑似飞絮
 
@@ -135,11 +135,11 @@ def main():
     else:
         frames = iter_camera(args.every, args.seconds)
 
-    counts = {"anomaly": 0, "normal": 0, "skipped": 0}
+    counts = {"anomaly": 0, "normal": 0}
     durations = []
     streaks = []  # 每个异常串: {"centers": [(x,y)...], "times": [...]}
     last_center = None
-    gap = 0  # 距上一次异常隔了几次检测（中间夹的正常/跳过帧数）
+    gap = 0  # 距上一次异常隔了几次检测（中间夹的正常帧数）
 
     try:
         for t, frame in frames:
@@ -165,21 +165,13 @@ def main():
                     result["threshold"],
                     result["anomaly_box"],
                 )
-            elif result["status"] == "normal":
+            else:
                 gap += 1
                 logger.info(
                     "t=%7.2f  正常  score=%.4f/%.4f",
                     t,
                     result["score"],
                     result["threshold"],
-                )
-            else:
-                gap += 1
-                logger.info(
-                    "t=%7.2f  跳过  布面不足 model=%.1f%% valid=%d",
-                    t,
-                    result["model_ratio"] * 100,
-                    result["valid_patch_count"],
                 )
     finally:
         detector.close()

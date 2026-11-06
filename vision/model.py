@@ -31,6 +31,15 @@ def image_to_model_tensor(image_bgr):
     return np.ascontiguousarray(tensor, dtype=np.float32)
 
 
+def prep_frame(frame_bgr):
+    """整帧缩放到模型输入尺寸 320x180，全部 patch 参与评分。
+
+    布面分割已删除（历史方案见 backup/fabric_mask/）：毛边和背景在两趟
+    学习里都会被采进 bank，当成正常学掉。
+    """
+    return cv2.resize(frame_bgr, (IMAGE_WIDTH, IMAGE_HEIGHT), interpolation=cv2.INTER_AREA)
+
+
 class BpuFeatureExtractor:
     """Run sequential inference through one long-lived BPU model process."""
 
