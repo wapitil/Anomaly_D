@@ -359,6 +359,90 @@
   .build .msg { color: var(--muted); font-size: 11px; min-height: 16px; }
   .build.failed .msg { color: var(--red); }
 
+  /* ---------- 测分结果 ---------- */
+
+  .results {
+    position: fixed;
+    inset: 0;
+    background: rgba(13, 16, 17, .55);
+    z-index: 45;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 32px;
+  }
+
+  .results[hidden] { display: none; }
+
+  .results-box {
+    background: var(--paper);
+    border-radius: 4px;
+    width: min(1080px, 100%);
+    max-height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .rhead {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .rhead b { font-weight: 500; }
+  .rhead span { color: var(--muted); font-size: 12px; flex: 1; }
+
+  .rhead button {
+    font-size: 12px;
+    color: var(--ink);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    padding: 4px 12px;
+    cursor: pointer;
+  }
+
+  .rhead button:hover { border-color: var(--muted); }
+
+  .rlist {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px 18px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 14px;
+    align-content: start;
+  }
+
+  .rcard { border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+  .rcard img { width: 100%; display: block; background: var(--panel); cursor: zoom-in; }
+
+  .rmeta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    font-size: 11px;
+  }
+
+  .rmeta .file { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .badge {
+    flex: none;
+    font-size: 11px;
+    border-radius: 2px;
+    padding: 1px 7px;
+  }
+
+  .badge.hit { color: #fff; background: var(--red); }
+  .badge.miss { color: #fff; background: #4E7A58; }
+  .rmeta .score { font-variant-numeric: tabular-nums; color: var(--muted); }
+
   .empty-note { color: var(--muted); font-size: 12px; padding: 14px 4px; }
 
   @media (max-width: 900px) {
@@ -392,6 +476,8 @@
     <datalist id="model-list"></datalist>
     <span class="dirty" id="dirty" hidden>未保存</span>
     <button id="save">保存清单</button>
+    <button id="test" title="拿被剔的帧当坏样本逐张测分：报出的画框显示，漏掉的标出来">测 drop 帧</button>
+    <button id="show-test" hidden>看测分结果</button>
     <button class="primary" id="build">建库</button>
   </div>
 </header>
@@ -448,11 +534,23 @@
   <div class="msg" id="build-msg"></div>
 </div>
 
+<div class="results" id="results" hidden>
+  <div class="results-box">
+    <div class="rhead">
+      <b>drop 帧测分</b>
+      <span id="rsummary"></span>
+      <button id="results-close">关闭</button>
+    </div>
+    <div class="rlist" id="rlist"></div>
+  </div>
+</div>
+
 <script>
   var BATCH = new URLSearchParams(location.search).get('batch') || '';
   var state = {
     frames: [], dropped: new Set(), selected: 0,
-    dirty: false, building: false, build: null, bank: null, model: null, interval: null
+    dirty: false, building: false, build: null, test: null,
+    bank: null, model: null, interval: null
   };
 
   var thumbs = document.getElementById('thumbs');
@@ -460,6 +558,8 @@
   var zoom = document.getElementById('zoom');
   var zoomImg = document.getElementById('zoom-img');
   var buildButton = document.getElementById('build');
+  var testButton = document.getElementById('test');
+  var showTestButton = document.getElementById('show-test');
   var modelInput = document.getElementById('model-input');
   var modelList = document.getElementById('model-list');
 
@@ -564,7 +664,21 @@
       parts.push('本批次已建库 ' + state.build.kept + ' 帧 · 阈值 ' +
         state.build.threshold.toFixed(3) + (state.build.model ? ' · ' + state.build.model : ''));
     }
+    if (state.test) {
+      parts.push('测分 报出 <b>' + state.test.reported + '</b>/' + state.test.total +
+        ' · ' + state.test.elapsed_s + 's');
+    }
     document.getElementById('status').innerHTML = parts.join('<span class="sep">|</span>');
+
+    // 测分要同时满足：bank 已建、有被剔的帧
+    var canTest = state.bank && state.bank.exists && state.dropped.size > 0;
+    testButton.disabled = state.building || !canTest;
+    testButton.title = !state.bank || !state.bank.exists
+      ? '先建库，再拿被剔的帧测分'
+      : (state.dropped.size === 0
+        ? '这个批次没有剔除的帧，没东西可测'
+        : '拿 ' + state.dropped.size + ' 张被剔的帧逐张测分');
+    showTestButton.hidden = !state.test;
   }
 
   function render() {
@@ -668,12 +782,13 @@
 
   var buildStop = document.getElementById('build-stop');
 
-  function pollBuild() {
+  function pollJob() {
     fetch('/api/job').then(function (r) { return r.json(); }).then(function (job) {
-      if (job.kind !== 'build') return;
+      if (!job.kind) return;
+      var label = job.kind === 'build' ? '建库中' : '测分中';
       var percent = job.total ? Math.min(100, Math.round(job.done / job.total * 100)) : 0;
       if (!job.finished) {
-        setBuildPanel('建库中', percent, job.note || '运行中', job.elapsed + 's');
+        setBuildPanel(label, percent, job.note || '运行中', job.elapsed + 's');
         buildStop.hidden = false;
         return;
       }
@@ -681,29 +796,40 @@
       state.poll = null;
       state.building = false;
       buildButton.disabled = false;
+      testButton.disabled = false;
       buildStop.hidden = true;
 
       var panel = document.getElementById('build-panel');
       if (job.error) {
         panel.className = 'build failed';
-        document.getElementById('build-title').textContent = '建库失败';
+        document.getElementById('build-title').textContent = label.replace('中', '失败');
         document.getElementById('build-msg').textContent = job.error;
         return;
       }
       panel.className = 'build';
-      document.getElementById('build-title').textContent = '建库完成';
       document.getElementById('build-bar').style.width = '100%';
-      document.getElementById('build-msg').textContent =
-        job.result.kept + ' 帧参与 · memory ' + job.result.memory + ' 条 · 阈值 ' +
-        job.result.threshold.toFixed(3) +
-        (job.result.bright_spot ? ' · 判出亮斑 ' + job.result.bright_spot + ' 帧（已照用）' : '');
       document.getElementById('build-elapsed').textContent = job.elapsed + 's';
-      state.build = job.result;
-      state.bank = {
-        exists: true, memory: job.result.memory,
-        threshold: job.result.threshold, mtime: '刚刚'
-      };
+      if (job.kind === 'build') {
+        document.getElementById('build-title').textContent = '建库完成';
+        document.getElementById('build-msg').textContent =
+          job.result.kept + ' 帧参与 · memory ' + job.result.memory + ' 条 · 阈值 ' +
+          job.result.threshold.toFixed(3);
+        state.build = job.result;
+        state.bank = {
+          exists: true, memory: job.result.memory,
+          threshold: job.result.threshold, mtime: '刚刚'
+        };
+        renderStatus();
+        return;
+      }
+      // 测分完成
+      document.getElementById('build-title').textContent = '测分完成';
+      document.getElementById('build-msg').textContent =
+        '报出 ' + job.result.reported + ' / ' + job.result.total +
+        ' · 漏 ' + job.result.missed + ' · 总耗时 ' + job.result.elapsed_s + 's';
+      state.test = job.result;
       renderStatus();
+      openResults();
     });
   }
 
@@ -711,6 +837,7 @@
     if (state.building) return;
     state.building = true;
     buildButton.disabled = true;
+    testButton.disabled = true;
     setBuildPanel('建库中', 0, '保存清单…', '');
     saveKept()
       .then(function () {
@@ -724,26 +851,49 @@
       .then(function (data) {
         if (!data.ok) throw new Error(data.error || '启动失败');
         buildStop.hidden = false;
-        state.poll = setInterval(pollBuild, 600);
+        state.poll = setInterval(pollJob, 600);
       })
-      .catch(function (error) {
-        state.building = false;
-        buildButton.disabled = false;
-        var panel = document.getElementById('build-panel');
-        panel.className = 'build failed';
-        document.getElementById('build-title').textContent = '建库失败';
-        // 409 时把当前在跑的任务也显示出来，别只给一句"等它结束"
-        fetch('/api/job').then(function (r) { return r.json(); }).then(function (job) {
-          var running = (!job.finished && job.kind)
-            ? '正在跑：' + (job.kind === 'build' ? '建库' : '抽帧') +
-              (job.batch ? '（批次 ' + job.batch + '）' : '') +
-              ' · ' + (job.note || '') + ' · ' + job.elapsed + 's（浮窗里可以停止）'
-            : null;
-          document.getElementById('build-msg').textContent = running || error.message;
-        }).catch(function () {
-          document.getElementById('build-msg').textContent = error.message;
-        });
-      });
+      .catch(jobStartFailed);
+  }
+
+  function startTest() {
+    if (state.building) return;
+    state.building = true;
+    buildButton.disabled = true;
+    testButton.disabled = true;
+    setBuildPanel('测分中', 0, '加载 bank…', '');
+    fetch('/api/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ batch: BATCH, dropped: Array.from(state.dropped) })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '启动失败');
+        buildStop.hidden = false;
+        state.poll = setInterval(pollJob, 600);
+      })
+      .catch(jobStartFailed);
+  }
+
+  function jobStartFailed(error) {
+    state.building = false;
+    buildButton.disabled = false;
+    testButton.disabled = false;
+    var panel = document.getElementById('build-panel');
+    panel.className = 'build failed';
+    document.getElementById('build-title').textContent = '启动失败';
+    // 409 时把当前在跑的任务也显示出来，别只给一句"等它结束"
+    fetch('/api/job').then(function (r) { return r.json(); }).then(function (job) {
+      var running = (!job.finished && job.kind)
+        ? '正在跑：' + (job.kind === 'build' ? '建库' : '测分') +
+          (job.batch ? '（批次 ' + job.batch + '）' : '') +
+          ' · ' + (job.note || '') + ' · ' + job.elapsed + 's（浮窗里可以停止）'
+        : null;
+      document.getElementById('build-msg').textContent = running || error.message;
+    }).catch(function () {
+      document.getElementById('build-msg').textContent = error.message;
+    });
   }
 
   buildStop.addEventListener('click', function () {
@@ -762,6 +912,66 @@
     saveKept().catch(function (error) { alert(error.message); });
   });
   buildButton.addEventListener('click', startBuild);
+  testButton.addEventListener('click', startTest);
+  showTestButton.addEventListener('click', openResults);
+  document.getElementById('results-close').addEventListener('click', closeResults);
+  document.getElementById('results').addEventListener('click', function (event) {
+    if (event.target === this) closeResults();
+  });
+
+  function openResults() {
+    if (!state.test) return;
+    var list = document.getElementById('rlist');
+    list.innerHTML = '';
+    document.getElementById('rsummary').textContent =
+      '报出 ' + state.test.reported + ' / ' + state.test.total +
+      ' · 漏 ' + state.test.missed + ' · 总耗时 ' + state.test.elapsed_s +
+      's · 阈值 ' + (state.test.records && state.test.records.length
+        ? state.test.records[0].threshold.toFixed(3) : '?') +
+      ' · ' + state.test.tested_at;
+    (state.test.records || []).forEach(function (record) {
+      var card = document.createElement('div');
+      card.className = 'rcard';
+
+      var img = document.createElement('img');
+      img.src = record.box_image
+        ? frameUrl('test', record.box_image)
+        : frameUrl('thumb', record.file);
+      img.alt = record.file;
+      img.addEventListener('click', function () {
+        window.open(img.src, '_blank');
+      });
+
+      var meta = document.createElement('div');
+      meta.className = 'rmeta';
+
+      var badge = document.createElement('span');
+      badge.className = 'badge ' + (record.status === 'anomaly' ? 'hit' : 'miss');
+      badge.textContent = record.status === 'anomaly' ? '报出' : '未报出';
+
+      var file = document.createElement('span');
+      file.className = 'file';
+      file.textContent = record.file;
+
+      var score = document.createElement('span');
+      score.className = 'score';
+      score.textContent = record.score.toFixed(3) + ' · ' + record.elapsed_ms + 'ms';
+
+      meta.appendChild(badge);
+      meta.appendChild(file);
+      meta.appendChild(score);
+
+      card.appendChild(img);
+      card.appendChild(meta);
+      list.appendChild(card);
+    });
+    document.getElementById('results').hidden = false;
+  }
+
+  function closeResults() {
+    document.getElementById('results').hidden = true;
+  }
+
   stage.addEventListener('click', openZoom);
   zoom.addEventListener('click', closeZoom);
   document.getElementById('open-original').addEventListener('click', function () {
@@ -771,7 +981,11 @@
 
   document.addEventListener('keydown', function (event) {
     if (event.target.tagName === 'INPUT' || event.target.tagName === 'SELECT') return;
-    if (event.key === 'Escape') { closeZoom(); return; }
+    if (event.key === 'Escape') {
+      if (!document.getElementById('results').hidden) { closeResults(); return; }
+      closeZoom();
+      return;
+    }
     if (event.key === 'ArrowLeft') { event.preventDefault(); move(-1); }
     if (event.key === 'ArrowRight') { event.preventDefault(); move(1); }
     if (event.key === 'x' || event.key === 'X') { event.preventDefault(); toggleDrop(); }
@@ -789,6 +1003,7 @@
       state.interval = data.interval;
       state.dropped = new Set(data.dropped || []);
       state.build = data.build;
+      state.test = data.test;
       state.bank = data.bank;
       renderModels(data.model || { current: '', name: '', models: [] });
       render();
@@ -797,13 +1012,15 @@
       document.getElementById('status').textContent = '批次加载失败：' + error.message;
     });
 
-  // 建库中途刷新回来，接上进度
+  // 任务中途刷新回来，接上进度
   fetch('/api/job').then(function (r) { return r.json(); }).then(function (job) {
-    if (job.kind === 'build' && !job.finished) {
+    if (job.kind && !job.finished) {
       state.building = true;
       buildButton.disabled = true;
-      setBuildPanel('建库中', 0, job.note || '运行中', job.elapsed + 's');
-      state.poll = setInterval(pollBuild, 600);
+      testButton.disabled = true;
+      setBuildPanel(job.kind === 'build' ? '建库中' : '测分中', 0, job.note || '运行中', job.elapsed + 's');
+      buildStop.hidden = false;
+      state.poll = setInterval(pollJob, 600);
     }
   });
 </script>

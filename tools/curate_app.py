@@ -20,6 +20,7 @@ import argparse
 import json
 import logging
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -467,6 +468,112 @@ def build_thread(batch, dropped):
 
 
 # ---------------------------------------------------------------------------
+# 测 drop 帧：拿被剔的帧当坏样本，逐张过生产检测器，报出/漏掉一目了然
+# ---------------------------------------------------------------------------
+
+
+def test_thread(batch, dropped):
+    batch_dir = BATCH_ROOT / batch
+    test_dir = batch_dir / "test"
+    try:
+        if not BANK_PATH.is_file():
+            raise RuntimeError("bank 还没建，先建库再测")
+
+        # 模型必须和建库用的是同一个，不然特征 shape/分布都对不上
+        build = read_json(batch_dir / "build.json", None)
+        if build and build.get("model_path"):
+            built_with = Path(build["model_path"]).resolve()
+            current = Path(MODEL_PATH).resolve()
+            if built_with != current:
+                raise RuntimeError(
+                    f"建库用的模型是 {build['model']}，当前选的是 "
+                    f"{Path(MODEL_PATH).name}，在顶栏切回去再测"
+                )
+
+        names = sorted(set(dropped))
+        if not names:
+            raise RuntimeError("这个批次没有 drop 的帧，没东西可测")
+
+        test_dir.mkdir(parents=True, exist_ok=True)
+        for old in test_dir.glob("*.jpg"):
+            old.unlink()
+
+        # 完全复用生产检测器：提特征、kNN、画框、三联图都是现成的
+        from vision.detector import VisionDetector
+
+        detector = VisionDetector(
+            bank=BANK_PATH, pending_dir=test_dir, model_path=MODEL_PATH
+        )
+        detector.load()
+        records = []
+        started = time.time()
+        try:
+            for order, name in enumerate(names, start=1):
+                image = cv2.imread(str(batch_dir / "original" / name))
+                if image is None:
+                    raise RuntimeError(f"读图失败: {name}")
+
+                frame_started = time.time()
+                result = detector.detect_frame(image)
+                record = {
+                    "file": name,
+                    "score": round(float(result["score"]), 4),
+                    "threshold": float(result["threshold"]),
+                    "status": result["status"],
+                    "elapsed_ms": round((time.time() - frame_started) * 1000),
+                }
+                if result["upload_image_path"]:
+                    # 异常帧把框选图搬到 test/<stem>_box.jpg，跟 drop 帧对应
+                    stem = Path(name).stem
+                    shutil.copy(
+                        result["upload_image_path"], test_dir / f"{stem}_box.jpg"
+                    )
+                    record["box_image"] = f"{stem}_box.jpg"
+                    # 临时文件用完即清，不留在 test/ 里
+                    for temp in (
+                        result["original_image_path"],
+                        result["result_image_path"],
+                        result["upload_image_path"],
+                    ):
+                        Path(temp).unlink(missing_ok=True)
+
+                records.append(record)
+                job_update(
+                    done=order,
+                    total=len(names),
+                    note=f"已测 {order}/{len(names)} · {name} → "
+                    f"{'报出' if record['status'] == 'anomaly' else '未报出'}",
+                )
+        finally:
+            detector.close()
+
+        reported = sum(1 for r in records if r["status"] == "anomaly")
+        summary = {
+            "batch": batch,
+            "total": len(records),
+            "reported": reported,
+            "missed": len(records) - reported,
+            "elapsed_s": round(time.time() - started, 1),
+            "model": Path(MODEL_PATH).name,
+            "tested_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "records": sorted(records, key=lambda r: -r["score"]),
+        }
+        (batch_dir / "test.json").write_text(
+            json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        logger.info(
+            "drop 帧测分完成: 报出 %d / %d · 总耗时 %.1fs",
+            reported,
+            len(records),
+            summary["elapsed_s"],
+        )
+        job_finish(result=summary)
+    except Exception as error:
+        logger.exception("drop 帧测分失败")
+        job_finish(error=str(error))
+
+
+# ---------------------------------------------------------------------------
 # 路由
 # ---------------------------------------------------------------------------
 
@@ -665,6 +772,7 @@ def api_batch():
             "frames": index.get("frames", []),
             "dropped": kept.get("dropped", []),
             "build": read_json(batch_dir / "build.json", None),
+            "test": read_json(batch_dir / "test.json", None),
             "bank": bank_info(),
             "model": model_info(),
         }
@@ -789,9 +897,41 @@ def api_model():
     return jsonify({"ok": True, "current": str(path), "name": path.name})
 
 
+@app.post("/api/test")
+def api_test():
+    payload = request.get_json(silent=True) or {}
+    batch_dir = safe_batch(payload.get("batch", ""))
+    dropped = payload.get("dropped")
+    if dropped is None:
+        # 页面没传就用 kept.json 里那份，命令行场景也能直接跑
+        kept = read_json(batch_dir / "kept.json", None)
+        dropped = (kept or {}).get("dropped", [])
+    if not isinstance(dropped, list):
+        return jsonify({"ok": False, "error": "dropped 必须是数组"}), 400
+    if not BANK_PATH.is_file():
+        return jsonify({"ok": False, "error": "bank 还没建，先建库"}), 400
+
+    if not job_start("test", batch=batch_dir.name):
+        return jsonify({"ok": False, "error": "已有任务在跑，等它结束"}), 409
+
+    spawn_job(test_thread, batch_dir.name, dropped)
+    return jsonify({"ok": True})
+
+
+@app.get("/api/test-result")
+def api_test_result():
+    batch_dir = safe_batch(request.args.get("batch", ""))
+    return jsonify(read_json(batch_dir / "test.json", None) or {"batch": batch_dir.name})
+
+
 @app.get("/frames/thumb/<batch>/<path:name>")
 def frame_thumb(batch, name):
     return send_file(batch_file(safe_batch(batch), "thumbs", name), max_age=3600)
+
+
+@app.get("/frames/test/<batch>/<path:name>")
+def frame_test(batch, name):
+    return send_file(batch_file(safe_batch(batch), "test", name), max_age=3600)
 
 
 @app.get("/frames/original/<batch>/<path:name>")
