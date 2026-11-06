@@ -37,6 +37,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from vision.learn import build_bank
+from vision.model import DEFAULT_MODEL_PATH
 
 logger = logging.getLogger("curate_app")
 
@@ -46,6 +47,11 @@ BATCH_ROOT = REPO_ROOT / "data" / "HB_APP"
 VIDEO_DIR = REPO_ROOT / "video"
 BANK_PATH = REPO_ROOT / "models" / "cur_feat.npz"
 LAST_DIR_FILE = None  # 启动时按 --batch-root 定位，用来记住页面上选过的目录
+
+# 建库用的 BPU 模型：默认是生产那个 320 的，页面上可以换成别的 .bin（比如以后 640 的）
+MODEL_PATH = DEFAULT_MODEL_PATH
+MODEL_DIR = DEFAULT_MODEL_PATH.parent
+LAST_MODEL_FILE = None
 
 VIDEO_SUFFIX = {".mp4", ".avi", ".mkv", ".mov", ".ts", ".mjpg", ".m4v"}
 
@@ -130,6 +136,63 @@ def bank_info():
     except (OSError, KeyError, ValueError):
         pass
     return info
+
+
+def model_info():
+    """当前建库用的 .bin，以及 models/ 下还有哪些可换。"""
+    path = Path(MODEL_PATH)
+    info = {
+        "current": str(path),
+        "name": path.name,
+        "dir": str(MODEL_DIR),
+        "exists": path.is_file(),
+        "models": [],
+    }
+    if not info["exists"]:
+        info["error"] = f"模型文件不存在: {path}"
+
+    entries = []
+    seen = set()
+    try:
+        candidates = sorted(MODEL_DIR.glob("*.bin"))
+    except OSError:
+        candidates = []
+    for item in candidates:
+        try:
+            stat = item.stat()
+        except OSError:
+            continue
+        entries.append(
+            {
+                "name": item.name,
+                "size_mb": round(stat.st_size / 1024 / 1024, 1),
+                "mtime": datetime.fromtimestamp(stat.st_mtime).strftime("%m-%d %H:%M"),
+            }
+        )
+        seen.add(item.name)
+
+    # 当前模型放在别的目录（--model 指过去的）时，也让它出现在列表里
+    if path.is_file() and path.name not in seen:
+        stat = path.stat()
+        entries.insert(
+            0,
+            {
+                "name": path.name,
+                "size_mb": round(stat.st_size / 1024 / 1024, 1),
+                "mtime": datetime.fromtimestamp(stat.st_mtime).strftime("%m-%d %H:%M"),
+            },
+        )
+    info["models"] = entries
+    return info
+
+
+def remember_model(path):
+    if LAST_MODEL_FILE is None:
+        return
+    try:
+        Path(LAST_MODEL_FILE).write_text(json.dumps(str(path)), encoding="utf-8")
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -355,15 +418,20 @@ def build_thread(batch, dropped):
         stats = build_bank(
             batch_dir / "original",
             BANK_PATH,
+            model_path=MODEL_PATH,
             coreset_ratio=CORESET_RATIO,
             threshold_scale=THRESHOLD_SCALE,
             images=names,
             progress=lambda done, total, note: job_update(
                 done=done, total=total, note=note
             ),
+            # 这些帧已经逐张人工挑过，不再按亮斑判据自动删图
+            bright_filter=False,
         )
         stats["batch"] = batch
         stats["built_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        stats["model"] = Path(MODEL_PATH).name
+        stats["model_path"] = str(MODEL_PATH)
         stats["coreset_ratio"] = CORESET_RATIO
         stats["threshold_scale"] = THRESHOLD_SCALE
         stats["kept"] = len(names)
@@ -447,6 +515,41 @@ def video_shortcuts():
     return items
 
 
+VIDEO_META_CACHE = {}
+
+
+def video_meta(path):
+    """读视频时长/总帧数，页面上才能估出"这次会抽多少帧、占多少盘"。
+
+    按 (路径, 修改时间, 大小) 缓存，翻目录来回切不重复解容器头。
+    """
+    try:
+        stat = path.stat()
+    except OSError:
+        return {}
+    key = (str(path), stat.st_mtime, stat.st_size)
+    cached = VIDEO_META_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    meta = {}
+    cap = cv2.VideoCapture(str(path))
+    try:
+        if cap.isOpened():
+            fps = float(cap.get(cv2.CAP_PROP_FPS) or 0)
+            count = float(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+            if fps > 1 and count > 0:
+                meta = {
+                    "duration": round(count / fps, 1),
+                    "fps": round(fps, 1),
+                    "frames": int(count),
+                }
+    finally:
+        cap.release()
+    VIDEO_META_CACHE[key] = meta
+    return meta
+
+
 @app.get("/api/videos")
 def api_videos():
     global VIDEO_DIR
@@ -491,13 +594,13 @@ def api_videos():
             stat = path.stat()
         except OSError:
             continue
-        videos.append(
-            {
-                "name": path.name,
-                "size_mb": round(stat.st_size / 1024 / 1024, 1),
-                "mtime": datetime.fromtimestamp(stat.st_mtime).strftime("%m-%d %H:%M"),
-            }
-        )
+        entry = {
+            "name": path.name,
+            "size_mb": round(stat.st_size / 1024 / 1024, 1),
+            "mtime": datetime.fromtimestamp(stat.st_mtime).strftime("%m-%d %H:%M"),
+        }
+        entry.update(video_meta(path))
+        videos.append(entry)
 
     payload["dirs"] = dirs[:80]
     payload["dirs_more"] = max(0, len(dirs) - 80)
@@ -542,6 +645,7 @@ def api_batch():
             "dropped": kept.get("dropped", []),
             "build": read_json(batch_dir / "build.json", None),
             "bank": bank_info(),
+            "model": model_info(),
         }
     )
 
@@ -638,6 +742,35 @@ def api_bank():
     return jsonify(bank_info())
 
 
+@app.get("/api/models")
+def api_models():
+    return jsonify(model_info())
+
+
+@app.post("/api/model")
+def api_model():
+    global MODEL_PATH
+
+    payload = request.get_json(silent=True) or {}
+    raw = (payload.get("path") or "").strip()
+    if not raw:
+        return jsonify({"ok": False, "error": "缺少 path"}), 400
+
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = MODEL_DIR / path
+    path = path.resolve()
+    if path.suffix.lower() != ".bin":
+        return jsonify({"ok": False, "error": f"只接受 .bin: {path.name}"}), 400
+    if not path.is_file():
+        return jsonify({"ok": False, "error": f"模型文件不存在: {path}"}), 404
+
+    MODEL_PATH = path
+    remember_model(path)
+    logger.info("建库模型切换为: %s", path)
+    return jsonify({"ok": True, "current": str(path), "name": path.name})
+
+
 @app.get("/frames/thumb/<batch>/<path:name>")
 def frame_thumb(batch, name):
     return send_file(batch_file(safe_batch(batch), "thumbs", name), max_age=3600)
@@ -673,7 +806,7 @@ def local_ipv4s():
 
 
 def main():
-    global BATCH_ROOT, VIDEO_DIR, LAST_DIR_FILE
+    global BATCH_ROOT, VIDEO_DIR, LAST_DIR_FILE, MODEL_PATH, LAST_MODEL_FILE
 
     parser = argparse.ArgumentParser(description="正常样本一条龙（抽帧 / 挑图 / 建库）")
     parser.add_argument(
@@ -684,6 +817,11 @@ def main():
     parser.add_argument(
         "--batch-root", default=str(BATCH_ROOT), help="批次输出根目录"
     )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="建库用的 BPU 模型 .bin；不给就用上次页面上选过的，再没有就用生产默认那个",
+    )
     parser.add_argument("--host", default="0.0.0.0", help="监听地址")
     parser.add_argument("--port", type=int, default=8010, help="监听端口")
     args = parser.parse_args()
@@ -693,6 +831,7 @@ def main():
     BATCH_ROOT = Path(args.batch_root).expanduser().resolve()
     BATCH_ROOT.mkdir(parents=True, exist_ok=True)
     LAST_DIR_FILE = BATCH_ROOT / ".video_dir"
+    LAST_MODEL_FILE = BATCH_ROOT / ".model"
 
     if args.video_dir:
         VIDEO_DIR = Path(args.video_dir).expanduser().resolve()
@@ -703,9 +842,20 @@ def main():
         else:
             VIDEO_DIR = REPO_ROOT / "video"
 
+    if args.model:
+        MODEL_PATH = Path(args.model).expanduser().resolve()
+    else:
+        remembered_model = read_json(LAST_MODEL_FILE, None)
+        if isinstance(remembered_model, str) and Path(remembered_model).is_file():
+            MODEL_PATH = Path(remembered_model)
+
     logger.info("视频目录: %s", VIDEO_DIR)
     if not VIDEO_DIR.is_dir():
         logger.warning("视频目录不存在，页面上改一下路径即可")
+
+    logger.info("建库模型: %s", MODEL_PATH)
+    if not Path(MODEL_PATH).is_file():
+        logger.warning("模型文件不存在，建库前在页面上换一个 .bin")
 
     logger.info("批次目录: %s", BATCH_ROOT)
     logger.info("bank 路径: %s（%s）", BANK_PATH, "已存在" if BANK_PATH.exists() else "尚无")

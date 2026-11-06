@@ -293,20 +293,22 @@ def build_bank(
     threshold_scale=1.10,
     images=None,
     progress=None,
+    bright_filter=True,
 ):
     """把挑好的正常样本建成 PatchCore 正常库（含异常阈值）。
 
-    image_dir: 图片所在目录（生产是 data/normal）。
-    images:    可选的文件清单，只建这些图；None 表示目录里的全都用。
-               人工筛选过的批次走这条（体检台产出的 kept.json）。
-    progress:  可选回调 progress(done, total, note)，给网页显示进度用。
+    image_dir:    图片所在目录（生产是 data/normal）。
+    images:       可选的文件清单，只建这些图；None 表示目录里的全都用。
+                  人工筛选过的批次走这条（体检台产出的 kept.json）。
+    progress:     可选回调 progress(done, total, note)，给网页显示进度用。
+    bright_filter: 是否自动剔掉撞上亮斑的帧。生产学习任务无人值守，要开；
+                  人工逐帧挑过的批次应关掉——人已经筛过，程序再自作主张
+                  按一个粗糙判据删图，反而会删掉好帧。
 
-    两个顺序上的讲究：
-    1. 亮斑先判再缩放——has_bright_spot 的阈值按 1920 宽标定，在原图上判才准；
-    2. 缩放交给 prep_frame，所以目录里放原图或缩好的图都能建库，换输入尺寸
-       不用重采、重导。
+    缩放交给 prep_frame，所以目录里放原图或缩好的图都能建库，
+    换输入尺寸不用重采、重导。
 
-    返回一份统计（images / skipped / patches / memory / threshold / bank）。
+    返回一份统计（images / skipped / bright_spot / patches / memory / threshold / bank）。
     """
     image_paths = _resolve_images(image_dir, images)
     if len(image_paths) < 2:
@@ -315,6 +317,7 @@ def build_bank(
     image_features = []
     all_image_indices = []
     skipped = 0
+    bright_spot = 0
 
     # 一张一张读、判亮斑、缩放、提特征，读完就丢——原图 400 张不驻留内存。
     extractor = BpuFeatureExtractor(model_path=model_path)
@@ -322,12 +325,18 @@ def build_bank(
     try:
         for order, image_path in enumerate(image_paths, start=1):
             image = _read_image(image_path)
-            if has_bright_spot(image):
-                skipped += 1
-                logger.warning("画面里有亮斑，这张正常样本不参与建库: %s", image_path)
-                if progress is not None:
-                    progress(order, len(image_paths), f"跳过亮斑帧 {image_path.name}")
-                continue
+            spotty = has_bright_spot(image)
+            if spotty:
+                bright_spot += 1
+                if bright_filter:
+                    skipped += 1
+                    logger.warning(
+                        "画面里有亮斑，这张正常样本不参与建库: %s", image_path
+                    )
+                    if progress is not None:
+                        progress(order, len(image_paths), f"跳过亮斑帧 {image_path.name}")
+                    continue
+                logger.debug("这张判出亮斑但人工已筛过，照用: %s", image_path)
 
             layer2, layer3 = extractor.extract(prep_frame(image))
             patches = fuse(layer2, layer3)
@@ -341,12 +350,14 @@ def build_bank(
                 PATCH_COUNT,
             )
             if progress is not None:
-                progress(order, len(image_paths), f"已提特征 {order}/{len(image_paths)}")
+                progress(
+                    order, len(image_paths), f"已提特征 {order}/{len(image_paths)}"
+                )
     finally:
         extractor.close()
 
     if len(image_features) < 2:
-        raise RuntimeError(f"剔除亮斑帧后正常样本不足 2 张: {image_dir}")
+        raise RuntimeError(f"可用正常样本不足 2 张: {image_dir}（剔除亮斑 {skipped} 张）")
 
     # image_features 里的所有特征沿第一维拼接 (N*920, 384)
     all_features = np.concatenate(image_features)
@@ -376,9 +387,10 @@ def build_bank(
     logger.info("normal bank 已保存: %s", bank)
 
     logger.info(
-        "建库完成: images=%d (剔除 %d 张亮斑帧) patches=%d memory=%d threshold=%.6f",
+        "建库完成: images=%d (剔除 %d 张亮斑帧, 检出亮斑共 %d 张) patches=%d memory=%d threshold=%.6f",
         len(image_features),
         skipped,
+        bright_spot,
         len(all_features),
         len(memory_features),
         threshold,
@@ -387,6 +399,7 @@ def build_bank(
         "bank": str(bank),
         "images": len(image_features),
         "skipped": skipped,
+        "bright_spot": bright_spot,
         "patches": len(all_features),
         "memory": len(memory_features),
         "threshold": float(threshold),

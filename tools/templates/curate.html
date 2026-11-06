@@ -9,49 +9,89 @@
     --ink: #1B2124;
     --muted: #6C736E;
     --paper: #FFFFFF;
-    --panel: #F5F6F4;
+    --panel: #F4F5F2;
     --line: #DCE0D9;
+    --line-soft: #EBEEE8;
     --indigo: #2F4A5A;
-    --indigo-soft: #E8EEF1;
+    --indigo-soft: #E9EFF2;
     --ochre: #A96F26;
     --red: #9E362B;
+    --stage: #171C1E;
   }
 
   * { box-sizing: border-box; }
 
+  html, body { height: 100%; }
+
   body {
     margin: 0;
+    display: flex;
+    flex-direction: column;
     background: var(--paper);
     color: var(--ink);
     font-family: system-ui, -apple-system, "PingFang SC", "Noto Sans SC", sans-serif;
     font-size: 13px;
-    line-height: 1.6;
+    line-height: 1.55;
     font-feature-settings: "tnum";
   }
 
+  button, select { font: inherit; }
+
+  /* ---------- 顶栏 ---------- */
+
   header {
+    flex: none;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--line);
     display: flex;
     align-items: flex-start;
-    justify-content: space-between;
-    gap: 24px;
-    padding: 18px 24px 14px;
-    border-bottom: 1px solid var(--line);
+    gap: 20px;
     flex-wrap: wrap;
   }
 
-  h1 { font-size: 15px; font-weight: 500; margin: 0; }
-  .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
-  .status { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .head-left { min-width: 0; flex: 1; }
+
+  .title-row { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+
+  h1 { font-size: 16px; font-weight: 500; margin: 0; }
+
+  .steps {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--muted);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .steps li { display: flex; align-items: center; gap: 8px; }
+  .steps li + li::before { content: ""; width: 16px; height: 1px; background: var(--line); }
+  .steps .on { color: var(--indigo); }
+
+  .status { color: var(--muted); font-size: 11px; margin-top: 3px; }
   .status b { color: var(--ink); font-weight: 500; }
+  .status .sep { color: var(--line); margin: 0 6px; }
 
-  .counts { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-  .counts span { color: var(--muted); }
-  .counts b { color: var(--ink); font-weight: 500; }
-  .counts .drop b { color: var(--red); }
-  .dirty { color: var(--ochre); font-size: 12px; }
+  .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-  button {
-    font: inherit;
+  select#model-select {
+    max-width: 230px;
+    font-size: 11px;
+    color: var(--ink);
+    background: var(--panel);
+    border: 1px solid transparent;
+    border-radius: 3px;
+    padding: 4px 8px;
+  }
+
+  select#model-select:hover { border-color: var(--line); }
+  select#model-select:focus-visible { outline: 2px solid var(--indigo); outline-offset: 1px; }
+  select#model-select:disabled { color: var(--muted); }
+  select#model-select.warn { color: var(--ochre); border-color: var(--ochre); }
+
+  .controls button {
     font-size: 12px;
     color: var(--ink);
     background: var(--paper);
@@ -61,120 +101,112 @@
     cursor: pointer;
   }
 
-  button:hover { border-color: var(--muted); }
-  button:disabled { color: var(--muted); border-color: var(--line); cursor: not-allowed; }
-  button:focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
+  .controls button:hover:not(:disabled) { border-color: var(--muted); }
 
-  button.primary { background: var(--indigo); border-color: var(--indigo); color: #fff; }
-  button.primary:disabled { background: var(--line); border-color: var(--line); color: var(--muted); }
+  .controls button.primary {
+    background: var(--indigo);
+    border-color: var(--indigo);
+    color: #fff;
+  }
 
-  a.back { color: var(--muted); font-size: 12px; text-decoration: none; }
+  .controls button.primary:hover:not(:disabled) { background: #263D4A; border-color: #263D4A; }
+  .controls button:disabled { color: var(--muted); border-color: var(--line); cursor: not-allowed; }
+
+  .controls button:focus-visible, a.back:focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
+
+  .dirty { font-size: 11px; color: var(--ochre); }
+  .dirty[hidden] { display: none; }
+
+  a.back { font-size: 12px; color: var(--muted); text-decoration: none; }
   a.back:hover { color: var(--ink); }
 
-  main { display: flex; align-items: flex-start; }
+  /* ---------- 主区 ---------- */
 
-  .strip {
+  main {
     flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: 16px 24px 40px;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 296px;
   }
 
-  .chip {
-    position: relative;
-    width: 112px;
-    height: 63px;
-    padding: 0;
-    border: 1px solid var(--line);
-    border-radius: 2px;
-    background: var(--panel);
-    overflow: hidden;
-    cursor: pointer;
-  }
+  .viewer { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 
-  .chip img { width: 100%; height: 100%; object-fit: cover; display: block; }
-
-  .chip[aria-selected="true"] { outline: 2px solid var(--indigo); outline-offset: 1px; }
-
-  .chip.is-dropped img { opacity: 0.4; }
-
-  .chip.is-dropped::after {
-    content: "";
-    position: absolute;
-    left: 4px; right: 4px; top: 50%;
-    height: 1px;
-    background: var(--red);
-    transform: rotate(-11deg);
-  }
-
-  .chip .stamp {
-    position: absolute;
-    left: 3px; bottom: 2px;
-    font-size: 10px;
-    color: #fff;
-    text-shadow: 0 0 3px rgba(0, 0, 0, .9);
-  }
-
-  aside {
-    position: sticky;
-    top: 0;
-    width: clamp(420px, 46vw, 820px);
-    flex-shrink: 0;
-    border-left: 1px solid var(--line);
-    padding: 16px 20px 32px;
-    max-height: 100vh;
-    overflow-y: auto;
-  }
-
-  .preview {
-    width: 100%;
-    aspect-ratio: 16 / 9;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 3px;
+  .stage {
+    flex: 1;
+    min-height: 0;
+    background: var(--stage);
     display: flex;
     align-items: center;
     justify-content: center;
     overflow: hidden;
     cursor: zoom-in;
+    position: relative;
   }
 
-  .preview img { width: 100%; height: 100%; object-fit: contain; }
-  .preview .empty { color: var(--muted); font-size: 12px; }
+  .stage img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    display: block;
+  }
 
-  .zoom {
-    position: fixed;
-    inset: 0;
-    z-index: 20;
-    background: #10161A;
+  .stage .empty { color: #8C9490; font-size: 12px; }
+
+  .stage .flag {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    font-size: 11px;
+    color: #fff;
+    background: rgba(158, 54, 43, .92);
+    border-radius: 2px;
+    padding: 2px 8px;
+    letter-spacing: .04em;
+  }
+
+  .stage .flag[hidden] { display: none; }
+
+  .meta-bar {
+    flex: none;
     display: flex;
     align-items: center;
-    justify-content: center;
-    cursor: zoom-out;
+    gap: 16px;
+    padding: 10px 20px;
+    border-bottom: 1px solid var(--line);
+    flex-wrap: wrap;
   }
 
-  .zoom[hidden] { display: none; }
-  .zoom img { max-width: 100vw; max-height: 100vh; object-fit: contain; }
-  .zoom .tag {
-    position: absolute;
-    left: 16px; bottom: 12px;
-    color: #E8EEF1;
+  .meta-bar .file { font-weight: 500; }
+  .meta-bar .where { color: var(--muted); font-size: 11px; }
+
+  .metrics { display: flex; gap: 18px; margin-left: auto; }
+
+  .metric { text-align: right; }
+  .metric .k { display: block; color: var(--muted); font-size: 10px; }
+  .metric .v { font-size: 13px; font-variant-numeric: tabular-nums; }
+
+  .meta-actions { display: flex; gap: 8px; }
+
+  .meta-actions button {
     font-size: 12px;
-    text-shadow: 0 0 4px rgba(0, 0, 0, .9);
+    color: var(--ink);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    padding: 5px 12px;
+    cursor: pointer;
   }
 
-  .filename { margin: 12px 0 2px; font-weight: 500; }
-  .subline { color: var(--muted); font-size: 12px; }
+  .meta-actions button:hover { border-color: var(--muted); }
+  .meta-actions button:focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
+  .meta-actions button.is-dropped { color: var(--red); border-color: #D9BDB8; background: #FBF3F2; }
 
-  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 16px 0; }
-  dt { color: var(--muted); font-weight: 400; }
-  dd { margin: 0; }
-
-  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-
-  .hint { color: var(--muted); font-size: 11px; margin-top: 18px; line-height: 1.8; }
+  .keys {
+    flex: none;
+    padding: 8px 20px 12px;
+    color: var(--muted);
+    font-size: 11px;
+  }
 
   kbd {
     font: inherit;
@@ -183,76 +215,208 @@
     border-bottom-width: 2px;
     border-radius: 2px;
     padding: 0 4px;
+    color: var(--ink);
   }
+
+  /* ---------- 右侧帧索引 ---------- */
+
+  .rail {
+    border-left: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .rail-head {
+    flex: none;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .rail-head .pos { font-variant-numeric: tabular-nums; }
+  .rail-head .pos b { font-weight: 500; }
+  .rail-head .drop-count { color: var(--red); font-size: 11px; }
+
+  .thumbs {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 10px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    align-content: start;
+  }
+
+  .chip {
+    position: relative;
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 1px solid var(--line-soft);
+    border-radius: 2px;
+    background: var(--panel);
+    overflow: hidden;
+    cursor: pointer;
+    line-height: 0;
+  }
+
+  .chip img { width: 100%; height: 72px; object-fit: cover; display: block; }
+
+  .chip .stamp {
+    position: absolute;
+    left: 3px;
+    bottom: 3px;
+    font-size: 10px;
+    line-height: 1.4;
+    color: #fff;
+    text-shadow: 0 0 3px rgba(0, 0, 0, .9);
+  }
+
+  .chip:hover { border-color: var(--muted); }
+  .chip:focus-visible { outline: 2px solid var(--indigo); outline-offset: 1px; }
+
+  .chip[aria-selected="true"] {
+    border-color: var(--indigo);
+    box-shadow: 0 0 0 1px var(--indigo);
+  }
+
+  .chip.is-dropped img { opacity: .45; filter: grayscale(1); }
+
+  .chip.is-dropped::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to bottom right,
+      transparent calc(50% - 1px), rgba(158, 54, 43, .85) 50%, transparent calc(50% + 1px));
+  }
+
+  /* ---------- 全屏看原图 ---------- */
+
+  .zoom {
+    position: fixed;
+    inset: 0;
+    background: #0D1011;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 40;
+    cursor: zoom-out;
+  }
+
+  .zoom[hidden] { display: none; }
+  .zoom img { max-width: 100vw; max-height: 100vh; object-fit: contain; }
+
+  .zoom .tag {
+    position: absolute;
+    left: 16px;
+    bottom: 14px;
+    color: #E7EAE8;
+    font-size: 11px;
+    background: rgba(0, 0, 0, .45);
+    border-radius: 2px;
+    padding: 3px 8px;
+  }
+
+  /* ---------- 建库浮窗 ---------- */
 
   .build {
     position: fixed;
-    right: 20px; bottom: 20px;
-    z-index: 15;
-    width: 300px;
+    right: 20px;
+    bottom: 20px;
+    width: 320px;
     background: var(--paper);
     border: 1px solid var(--line);
-    border-radius: 4px;
+    border-radius: 3px;
+    box-shadow: 0 8px 24px rgba(20, 24, 26, .12);
     padding: 12px 14px;
-    box-shadow: 0 6px 24px rgba(27, 33, 36, .12);
+    z-index: 30;
   }
 
   .build[hidden] { display: none; }
+
   .build .head { display: flex; justify-content: space-between; font-size: 12px; }
   .build .head b { font-weight: 500; }
-  .build .bar { height: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 2px; overflow: hidden; margin: 8px 0 6px; }
+  .build .head span { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  .build .bar { height: 3px; background: var(--panel); margin: 8px 0 6px; overflow: hidden; border-radius: 2px; }
   .build .bar i { display: block; height: 100%; width: 0; background: var(--indigo); transition: width .2s linear; }
   .build .msg { color: var(--muted); font-size: 11px; min-height: 16px; }
-  .build.done .bar i { background: var(--indigo); }
   .build.failed .msg { color: var(--red); }
 
-  @media (max-width: 860px) {
-    main { flex-direction: column-reverse; }
-    aside { position: static; width: 100%; border-left: 0; border-bottom: 1px solid var(--line); max-height: none; }
-    .strip { padding: 16px; }
-    .chip { width: 96px; height: 54px; }
-    .build { right: 12px; left: 12px; width: auto; }
+  .empty-note { color: var(--muted); font-size: 12px; padding: 14px 4px; }
+
+  @media (max-width: 900px) {
+    html, body { height: auto; }
+    main { grid-template-columns: 1fr; }
+    .stage { height: 46vh; }
+    .rail { border-left: 0; border-top: 1px solid var(--line); }
+    .thumbs { overflow: visible; max-height: 60vh; }
+    .metrics { margin-left: 0; }
   }
 </style>
 </head>
 <body>
 
 <header>
-  <div>
-    <h1>正常样本 · 第二步：挑图</h1>
-    <div class="meta" id="meta">加载中</div>
-    <div class="status" id="status"></div>
+  <div class="head-left">
+    <div class="title-row">
+      <h1 id="batch-name">挑图</h1>
+      <ol class="steps">
+        <li>选视频</li>
+        <li class="on">挑图</li>
+        <li>建库</li>
+      </ol>
+    </div>
+    <div class="status" id="status">加载中…</div>
   </div>
-  <div class="counts">
-    <span>共 <b id="total-count">0</b> 帧</span>
-    <span>保留 <b id="keep-count">0</b></span>
-    <span class="drop">剔除 <b id="drop-count">0</b></span>
+  <div class="controls">
+    <a class="back" href="/">← 换视频</a>
+    <select id="model-select" title="建库用的 BPU 模型"></select>
     <span class="dirty" id="dirty" hidden>未保存</span>
-    <a class="back" href="/">← 换一个视频</a>
     <button id="save">保存清单</button>
     <button class="primary" id="build">建库</button>
   </div>
 </header>
 
 <main>
-  <section class="strip" id="strip" aria-label="帧列表"></section>
-  <aside>
-    <div class="preview" id="preview"><span class="empty">点左侧任意一帧查看原图</span></div>
-    <div class="filename" id="detail-name">—</div>
-    <div class="subline" id="detail-time"></div>
-    <dl>
-      <dt>亮度均值</dt><dd id="m-mean">—</dd>
-      <dt>清晰度</dt><dd id="m-sharp">—</dd>
-      <dt>分辨率</dt><dd id="m-size">—</dd>
-    </dl>
-    <div class="actions">
-      <button id="toggle-drop">剔除这一帧</button>
-      <button id="open-original">新标签页看原图</button>
+  <section class="viewer">
+    <div class="stage" id="stage">
+      <span class="empty">右侧任一帧点开看原图</span>
     </div>
-    <p class="hint">
-      <kbd>←</kbd> <kbd>→</kbd> 翻帧　<kbd>X</kbd> 剔除或恢复　<kbd>S</kbd> 保存<br>
-      点大图全屏看，<kbd>Esc</kbd> 退出。剔除的帧不参与建库，判断不了就先留着。
-    </p>
+
+    <div class="meta-bar">
+      <div>
+        <div class="file" id="detail-name">—</div>
+        <div class="where" id="detail-where"></div>
+      </div>
+      <div class="metrics">
+        <div class="metric"><span class="k">亮度</span><span class="v" id="m-mean">—</span></div>
+        <div class="metric"><span class="k">清晰度</span><span class="v" id="m-sharp">—</span></div>
+        <div class="metric"><span class="k">尺寸</span><span class="v" id="m-size">—</span></div>
+      </div>
+      <div class="meta-actions">
+        <button id="toggle-drop">剔除这一帧</button>
+        <button id="open-original">原图</button>
+      </div>
+    </div>
+
+    <div class="keys">
+      <kbd>←</kbd> <kbd>→</kbd> 翻帧　<kbd>X</kbd> 剔除或恢复　<kbd>S</kbd> 保存　
+      点大图全屏，<kbd>Esc</kbd> 退出。判断不了就先留着。
+    </div>
+  </section>
+
+  <aside class="rail">
+    <div class="rail-head">
+      <span class="pos"><b id="pos-now">0</b> / <span id="pos-total">0</span></span>
+      <span class="drop-count" id="drop-count"></span>
+    </div>
+    <div class="thumbs" id="thumbs"></div>
   </aside>
 </main>
 
@@ -269,110 +433,176 @@
 
 <script>
   var BATCH = new URLSearchParams(location.search).get('batch') || '';
-  var state = { frames: [], dropped: new Set(), selected: 0, dirty: false, building: false, build: null };
+  var state = {
+    frames: [], dropped: new Set(), selected: 0,
+    dirty: false, building: false, build: null, bank: null, model: null, interval: null
+  };
 
-  var strip = document.getElementById('strip');
-  var preview = document.getElementById('preview');
+  var thumbs = document.getElementById('thumbs');
+  var stage = document.getElementById('stage');
   var zoom = document.getElementById('zoom');
+  var zoomImg = document.getElementById('zoom-img');
   var buildButton = document.getElementById('build');
+  var modelSelect = document.getElementById('model-select');
 
   function frameUrl(kind, file) {
     return '/frames/' + kind + '/' + encodeURIComponent(BATCH) + '/' + encodeURIComponent(file);
   }
 
-  function renderStrip() {
-    strip.innerHTML = '';
-    state.frames.forEach(function (frame) {
-      var chip = document.createElement('button');
-      chip.className = 'chip';
-      chip.dataset.file = frame.file;
-      if (state.dropped.has(frame.file)) chip.classList.add('is-dropped');
-      if (state.frames[state.selected] && state.frames[state.selected].file === frame.file) {
-        chip.setAttribute('aria-selected', 'true');
-      }
-      chip.title = frame.file + ' · ' + frame.seconds + 's';
-      var img = document.createElement('img');
-      img.loading = 'lazy';
-      img.src = frameUrl('thumb', frame.file);
-      img.alt = '第 ' + (frame.frame + 1) + ' 帧';
-      var stamp = document.createElement('span');
-      stamp.className = 'stamp';
-      stamp.textContent = frame.seconds + 's';
-      chip.appendChild(img);
-      chip.appendChild(stamp);
-      chip.addEventListener('click', function () {
-        state.selected = state.frames.indexOf(frame);
-        render();
-      });
-      strip.appendChild(chip);
+  function esc(text) {
+    return String(text == null ? '' : text).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
 
-  function renderDetail() {
+  function isDropped(file) { return state.dropped.has(file); }
+
+  function renderThumbs() {
+    thumbs.innerHTML = '';
+    state.frames.forEach(function (frame, index) {
+      var chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chip';
+      chip.dataset.file = frame.file;
+      if (isDropped(frame.file)) chip.classList.add('is-dropped');
+      if (index === state.selected) chip.setAttribute('aria-selected', 'true');
+      chip.title = frame.file + ' · ' + frame.seconds + 's';
+
+      var img = document.createElement('img');
+      img.src = frameUrl('thumb', frame.file);
+      img.alt = '第 ' + (frame.frame + 1) + ' 帧';
+
+      var stamp = document.createElement('span');
+      stamp.className = 'stamp';
+      stamp.textContent = frame.seconds + 's';
+
+      chip.appendChild(img);
+      chip.appendChild(stamp);
+      chip.addEventListener('click', function () {
+        state.selected = index;
+        render();
+        chip.scrollIntoView({ block: 'nearest' });
+      });
+      thumbs.appendChild(chip);
+    });
+  }
+
+  function renderViewer() {
     var frame = state.frames[state.selected];
     if (!frame) {
-      preview.innerHTML = '<span class="empty">点左侧任意一帧查看原图</span>';
+      stage.innerHTML = '<span class="empty">右侧任一帧点开看原图</span>';
       document.getElementById('detail-name').textContent = '—';
-      document.getElementById('detail-time').textContent = '';
+      document.getElementById('detail-where').textContent = '';
       return;
     }
-    preview.innerHTML = '';
+
+    var dropped = isDropped(frame.file);
+    stage.innerHTML = '';
     var img = document.createElement('img');
     img.src = frameUrl('original', frame.file);
     img.alt = '第 ' + (frame.frame + 1) + ' 帧原图';
-    preview.appendChild(img);
+    stage.appendChild(img);
+    if (dropped) {
+      var flag = document.createElement('span');
+      flag.className = 'flag';
+      flag.textContent = '已剔除';
+      stage.appendChild(flag);
+    }
 
     document.getElementById('detail-name').textContent = frame.file;
-    document.getElementById('detail-time').textContent =
+    document.getElementById('detail-where').textContent =
       frame.seconds + 's · 原视频第 ' + (frame.frame + 1) + ' 帧';
-
     document.getElementById('m-mean').textContent = frame.mean.toFixed(1);
     document.getElementById('m-sharp').textContent = frame.sharpness.toFixed(1);
     document.getElementById('m-size').textContent = frame.width + ' × ' + frame.height;
 
     var toggle = document.getElementById('toggle-drop');
-    toggle.textContent = state.dropped.has(frame.file) ? '恢复这一帧' : '剔除这一帧';
+    toggle.textContent = dropped ? '恢复这一帧' : '剔除这一帧';
+    toggle.className = dropped ? 'is-dropped' : '';
 
-    document.getElementById('zoom-img').src = frameUrl('original', frame.file);
+    zoomImg.src = frameUrl('original', frame.file);
     document.getElementById('zoom-tag').textContent =
-      frame.file + ' · ' + frame.seconds + 's' +
-      (state.dropped.has(frame.file) ? ' · 已剔除' : '');
+      frame.file + ' · ' + frame.seconds + 's' + (dropped ? ' · 已剔除' : '');
   }
 
   function renderStatus() {
     var total = state.frames.length;
     var dropped = state.dropped.size;
-    document.getElementById('total-count').textContent = total;
-    document.getElementById('keep-count').textContent = total - dropped;
-    document.getElementById('drop-count').textContent = dropped;
+    document.getElementById('pos-now').textContent = state.frames.length ? (state.selected + 1) : 0;
+    document.getElementById('pos-total').textContent = total;
+    document.getElementById('drop-count').textContent = dropped ? '已剔 ' + dropped : '';
     document.getElementById('dirty').hidden = !state.dirty;
 
-    var meta = document.getElementById('meta');
-    meta.textContent = '批次 ' + BATCH + ' · 抽帧间隔 ' + (state.interval || '?') + 's';
+    document.getElementById('batch-name').textContent = '批次 ' + BATCH;
 
-    var status = document.getElementById('status');
-    var bank = state.bank || {};
     var parts = [];
-    if (bank.exists) {
-      parts.push('当前 bank：<b>' + (bank.memory || '?') + '</b> 条 · 阈值 ' +
-        (bank.threshold !== undefined ? bank.threshold.toFixed(3) : '?') + ' · ' + bank.mtime);
-    } else {
-      parts.push('当前 bank：<b>尚无</b>');
-    }
+    parts.push('间隔 ' + (state.interval || '?') + 's');
+    var bank = state.bank || {};
+    parts.push(bank.exists
+      ? '当前 bank <b>' + (bank.memory || '?') + '</b> 条 · 阈值 ' +
+        (bank.threshold !== undefined ? bank.threshold.toFixed(3) : '?')
+      : '当前 bank <b>尚无</b>');
     if (state.build) {
-      parts.push('本批次已建库：' + state.build.kept + ' 帧 · ' +
-        state.build.built_at + ' · 阈值 ' + state.build.threshold.toFixed(3));
+      parts.push('本批次已建库 ' + state.build.kept + ' 帧 · 阈值 ' +
+        state.build.threshold.toFixed(3) + (state.build.model ? ' · ' + state.build.model : ''));
     }
-    status.innerHTML = parts.join('　|　');
+    document.getElementById('status').innerHTML = parts.join('<span class="sep">|</span>');
   }
 
   function render() {
-    renderStrip();
-    renderDetail();
+    renderThumbs();
+    renderViewer();
     renderStatus();
-    var selected = strip.querySelector('[aria-selected="true"]');
-    if (selected) selected.scrollIntoView({ block: 'nearest' });
+    var current = thumbs.querySelector('[aria-selected="true"]');
+    if (current) current.scrollIntoView({ block: 'nearest' });
   }
+
+  function renderModels(data) {
+    state.model = data;
+    modelSelect.innerHTML = '';
+    var models = data.models || [];
+    if (!models.length) {
+      var placeholder = document.createElement('option');
+      placeholder.value = '';
+      placeholder.textContent = 'models/ 下没有 .bin';
+      modelSelect.appendChild(placeholder);
+      modelSelect.disabled = true;
+      modelSelect.className = 'warn';
+    } else {
+      modelSelect.disabled = false;
+      modelSelect.className = data.exists ? '' : 'warn';
+      models.forEach(function (item) {
+        var option = document.createElement('option');
+        option.value = item.name;
+        option.textContent = item.name;
+        option.selected = item.name === data.name;
+        modelSelect.appendChild(option);
+      });
+    }
+    modelSelect.title = data.exists
+      ? ('建库用的模型：' + data.current)
+      : ('模型文件不存在：' + data.current + '\n把 .bin 放进 models/ 或换一个');
+  }
+
+  modelSelect.addEventListener('change', function () {
+    if (!modelSelect.value) return;
+    modelSelect.disabled = true;
+    fetch('/api/model', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: modelSelect.value })
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      if (!data.ok) {
+        alert('换不了这个模型：' + (data.error || '未知错误'));
+        modelSelect.disabled = false;
+        return;
+      }
+      return fetch('/api/models').then(function (r) { return r.json(); }).then(renderModels);
+    }).catch(function () {
+      alert('换模型失败：连不上服务');
+      modelSelect.disabled = false;
+    });
+  });
 
   function move(step) {
     var next = state.selected + step;
@@ -384,7 +614,7 @@
   function toggleDrop() {
     var frame = state.frames[state.selected];
     if (!frame) return;
-    if (state.dropped.has(frame.file)) state.dropped.delete(frame.file);
+    if (isDropped(frame.file)) state.dropped.delete(frame.file);
     else state.dropped.add(frame.file);
     state.dirty = true;
     render();
@@ -410,67 +640,78 @@
     });
   }
 
-  function startBuild() {
-    if (state.building) return;
-    state.building = true;
-    buildButton.disabled = true;
-    saveKept().then(function () {
-      return fetch('/api/build', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ batch: BATCH, dropped: Array.from(state.dropped) })
-      });
-    }).then(function (r) { return r.json(); }).then(function (data) {
-      if (!data.ok) throw new Error(data.error || '启动建库失败');
-      var panel = document.getElementById('build-panel');
-      panel.hidden = false;
-      panel.className = 'build';
-      document.getElementById('build-title').textContent = '建库中';
-      document.getElementById('build-msg').textContent = '准备中';
-      document.getElementById('build-bar').style.width = '0%';
-      state.poll = setInterval(pollBuild, 800);
-    }).catch(function (error) {
-      state.building = false;
-      buildButton.disabled = false;
-      alert(error.message);
-    });
+  function setBuildPanel(title, percent, message, elapsed) {
+    var panel = document.getElementById('build-panel');
+    panel.hidden = false;
+    document.getElementById('build-title').textContent = title;
+    document.getElementById('build-bar').style.width = percent + '%';
+    document.getElementById('build-msg').textContent = message || '';
+    document.getElementById('build-elapsed').textContent = elapsed || '';
   }
 
   function pollBuild() {
     fetch('/api/job').then(function (r) { return r.json(); }).then(function (job) {
       if (job.kind !== 'build') return;
-      var panel = document.getElementById('build-panel');
-      document.getElementById('build-elapsed').textContent = job.elapsed + 's';
-
+      var percent = job.total ? Math.min(100, Math.round(job.done / job.total * 100)) : 0;
       if (!job.finished) {
-        var total = job.total || 0;
-        var percent = total ? Math.min(100, Math.round((job.done || 0) / total * 100)) : 0;
-        document.getElementById('build-bar').style.width = percent + '%';
-        document.getElementById('build-msg').textContent = job.note || '运行中';
+        setBuildPanel('建库中', percent, job.note || '运行中', job.elapsed + 's');
         return;
       }
-
       clearInterval(state.poll);
+      state.poll = null;
       state.building = false;
       buildButton.disabled = false;
 
+      var panel = document.getElementById('build-panel');
       if (job.error) {
         panel.className = 'build failed';
         document.getElementById('build-title').textContent = '建库失败';
         document.getElementById('build-msg').textContent = job.error;
         return;
       }
-
-      panel.className = 'build done';
+      panel.className = 'build';
       document.getElementById('build-title').textContent = '建库完成';
       document.getElementById('build-bar').style.width = '100%';
       document.getElementById('build-msg').textContent =
-        job.result.kept + ' 帧参与 · memory ' + job.result.memory +
-        ' 条 · 亮斑剔除 ' + job.result.skipped + ' 张';
+        job.result.kept + ' 帧参与 · memory ' + job.result.memory + ' 条 · 阈值 ' +
+        job.result.threshold.toFixed(3) +
+        (job.result.bright_spot ? ' · 判出亮斑 ' + job.result.bright_spot + ' 帧（已照用）' : '');
+      document.getElementById('build-elapsed').textContent = job.elapsed + 's';
       state.build = job.result;
-      state.bank = { exists: true, memory: job.result.memory, threshold: job.result.threshold, mtime: '刚刚' };
+      state.bank = {
+        exists: true, memory: job.result.memory,
+        threshold: job.result.threshold, mtime: '刚刚'
+      };
       renderStatus();
     });
+  }
+
+  function startBuild() {
+    if (state.building) return;
+    state.building = true;
+    buildButton.disabled = true;
+    setBuildPanel('建库中', 0, '保存清单…', '');
+    saveKept()
+      .then(function () {
+        return fetch('/api/build', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ batch: BATCH, dropped: Array.from(state.dropped) })
+        });
+      })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '启动失败');
+        state.poll = setInterval(pollBuild, 600);
+      })
+      .catch(function (error) {
+        state.building = false;
+        buildButton.disabled = false;
+        var panel = document.getElementById('build-panel');
+        panel.className = 'build failed';
+        document.getElementById('build-title').textContent = '建库失败';
+        document.getElementById('build-msg').textContent = error.message;
+      });
   }
 
   document.getElementById('toggle-drop').addEventListener('click', toggleDrop);
@@ -478,7 +719,7 @@
     saveKept().catch(function (error) { alert(error.message); });
   });
   buildButton.addEventListener('click', startBuild);
-  preview.addEventListener('click', openZoom);
+  stage.addEventListener('click', openZoom);
   zoom.addEventListener('click', closeZoom);
   document.getElementById('open-original').addEventListener('click', function () {
     var frame = state.frames[state.selected];
@@ -486,7 +727,7 @@
   });
 
   document.addEventListener('keydown', function (event) {
-    if (event.target.tagName === 'INPUT') return;
+    if (event.target.tagName === 'INPUT' || event.target.tagName === 'SELECT') return;
     if (event.key === 'Escape') { closeZoom(); return; }
     if (event.key === 'ArrowLeft') { event.preventDefault(); move(-1); }
     if (event.key === 'ArrowRight') { event.preventDefault(); move(1); }
@@ -501,16 +742,27 @@
     .then(function (r) { return r.json(); })
     .then(function (data) {
       if (data.error) throw new Error(data.error);
-      state.frames = data.frames;
+      state.frames = data.frames || [];
       state.interval = data.interval;
       state.dropped = new Set(data.dropped || []);
       state.build = data.build;
       state.bank = data.bank;
+      renderModels(data.model || { current: '', name: '', models: [] });
       render();
     })
     .catch(function (error) {
-      document.getElementById('meta').textContent = '批次加载失败：' + error.message;
+      document.getElementById('status').textContent = '批次加载失败：' + error.message;
     });
+
+  // 建库中途刷新回来，接上进度
+  fetch('/api/job').then(function (r) { return r.json(); }).then(function (job) {
+    if (job.kind === 'build' && !job.finished) {
+      state.building = true;
+      buildButton.disabled = true;
+      setBuildPanel('建库中', 0, job.note || '运行中', job.elapsed + 's');
+      state.poll = setInterval(pollBuild, 600);
+    }
+  });
 </script>
 
 </body>

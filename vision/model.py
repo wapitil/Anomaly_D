@@ -10,9 +10,32 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 PACKAGE_DIR = Path(__file__).resolve().parent
-REPO_ROOT = PACKAGE_DIR.parents[1]
-DEFAULT_MODEL_PATH = REPO_ROOT / "models" / "resnet18_180_320_featuremap_accuracy.bin"
-DEFAULT_EXTRACTOR_PATH = PACKAGE_DIR / "hb_feature_extractor"
+REPO_ROOT = PACKAGE_DIR.parent
+MODELS_DIR = REPO_ROOT / "models"
+
+
+def _find_model():
+    """默认模型：优先生产那个 320 的；名字换了就用 models/ 下第一个 .bin。"""
+    preferred = MODELS_DIR / "resnet18_180_320_featuremap_accuracy.bin"
+    if preferred.is_file():
+        return preferred
+    candidates = sorted(MODELS_DIR.glob("*.bin")) if MODELS_DIR.is_dir() else []
+    return candidates[0] if candidates else preferred
+
+
+def _find_extractor():
+    """提取器默认在 vision/ 下；挪到 models/ 也跟着走。"""
+    for candidate in (
+        PACKAGE_DIR / "hb_feature_extractor",
+        MODELS_DIR / "hb_feature_extractor",
+    ):
+        if candidate.exists():
+            return candidate
+    return PACKAGE_DIR / "hb_feature_extractor"
+
+
+DEFAULT_MODEL_PATH = _find_model()
+DEFAULT_EXTRACTOR_PATH = _find_extractor()
 IMAGE_WIDTH = 320
 IMAGE_HEIGHT = 180
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
@@ -37,7 +60,9 @@ def prep_frame(frame_bgr):
     布面分割已删除（历史方案见 backup/fabric_mask/）：毛边和背景在两趟
     学习里都会被采进 bank，当成正常学掉。
     """
-    return cv2.resize(frame_bgr, (IMAGE_WIDTH, IMAGE_HEIGHT), interpolation=cv2.INTER_AREA)
+    return cv2.resize(
+        frame_bgr, (IMAGE_WIDTH, IMAGE_HEIGHT), interpolation=cv2.INTER_AREA
+    )
 
 
 class BpuFeatureExtractor:

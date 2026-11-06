@@ -49,9 +49,7 @@ def _anomaly_box(patch_distances):
         red_mask, cv2.MORPH_CLOSE, np.ones((5, 5), dtype=np.uint8)
     )
 
-    contours, _ = cv2.findContours(
-        red_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
-    )
+    contours, _ = cv2.findContours(red_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     contours = [c for c in contours if cv2.contourArea(c) >= 12]
 
     # 优先用连通区域框选；没有明显区域时退回到最高分 patch。
@@ -197,9 +195,7 @@ class VisionDetector:
             (image_width, image_height),
             interpolation=cv2.INTER_LINEAR,
         )
-        heatmap_overlay = cv2.addWeighted(
-            original_image, 0.55, heatmap_bgr, 0.45, 0
-        )
+        heatmap_overlay = cv2.addWeighted(original_image, 0.55, heatmap_bgr, 0.45, 0)
 
         # 三联图给现场人员查看，YOLO 图单独压缩后用于接口上报。
         panel_width = min(640, image_width)

@@ -9,10 +9,11 @@
     --ink: #1B2124;
     --muted: #6C736E;
     --paper: #FFFFFF;
-    --panel: #F5F6F4;
+    --panel: #F4F5F2;
     --line: #DCE0D9;
+    --line-soft: #EBEEE8;
     --indigo: #2F4A5A;
-    --indigo-soft: #E8EEF1;
+    --indigo-soft: #E9EFF2;
     --ochre: #A96F26;
     --red: #9E362B;
   }
@@ -25,26 +26,50 @@
     color: var(--ink);
     font-family: system-ui, -apple-system, "PingFang SC", "Noto Sans SC", sans-serif;
     font-size: 13px;
-    line-height: 1.6;
+    line-height: 1.55;
     font-feature-settings: "tnum";
   }
 
+  button { font: inherit; }
+
+  /* ---------- 顶栏 ---------- */
+
   header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 24px;
-    padding: 18px 24px 14px;
+    padding: 16px 24px 12px;
     border-bottom: 1px solid var(--line);
+  }
+
+  .top {
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
     flex-wrap: wrap;
   }
 
-  h1 { font-size: 15px; font-weight: 500; margin: 0 0 10px; }
+  h1 { font-size: 16px; font-weight: 500; margin: 0; letter-spacing: .01em; }
 
-  .head-main { flex: 1; min-width: 0; }
+  .steps {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--muted);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
 
-  /* 路径栏：输入框和两个按钮拼成一条，像在终端里换目录 */
-  .dirbar { display: flex; align-items: stretch; max-width: 760px; }
+  .steps li { display: flex; align-items: center; gap: 8px; }
+  .steps li + li::before { content: ""; width: 16px; height: 1px; background: var(--line); }
+  .steps .on { color: var(--indigo); }
+  .steps .done { color: var(--muted); }
+
+  .bank { margin-left: auto; font-size: 11px; color: var(--muted); }
+  .bank b { color: var(--ink); font-weight: 500; }
+
+  /* ---------- 路径栏 ---------- */
+
+  .dirbar { display: flex; align-items: stretch; max-width: 760px; margin-top: 12px; }
 
   .dirbar input {
     flex: 1;
@@ -56,110 +81,147 @@
     border: 1px solid var(--line);
     border-right: 0;
     border-radius: 3px 0 0 3px;
-    padding: 5px 9px;
+    padding: 6px 9px;
   }
 
   .dirbar input::placeholder { color: var(--muted); }
   .dirbar input:focus-visible { outline: 2px solid var(--indigo); outline-offset: -1px; }
 
-  .dirbar .go { border-radius: 0; }
-  .dirbar .up { border-radius: 0 3px 3px 0; border-left: 0; color: var(--muted); }
+  .dirbar button {
+    font-size: 12px;
+    color: var(--ink);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 0;
+    padding: 6px 12px;
+    cursor: pointer;
+  }
+
+  .dirbar button.go { background: var(--indigo); border-color: var(--indigo); color: #fff; }
+  .dirbar button.up { border-radius: 0 3px 3px 0; border-left: 0; color: var(--muted); }
+  .dirbar button:hover:not(:disabled) { border-color: var(--muted); }
+  .dirbar button.go:hover { background: #263D4A; border-color: #263D4A; }
+  .dirbar button:disabled { color: var(--muted); cursor: not-allowed; }
+  .dirbar button:focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
 
   .shortcuts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .shortcuts[hidden] { display: none; }
 
   .shortcuts button {
+    font: inherit;
     font-size: 11px;
     color: var(--muted);
     background: var(--panel);
-    border-color: transparent;
-    padding: 3px 8px;
-  }
-  .shortcuts button:hover { color: var(--ink); border-color: var(--line); }
-
-  .bank { text-align: right; font-size: 12px; color: var(--muted); }
-  .bank b { color: var(--ink); font-weight: 500; }
-
-  button {
-    font: inherit;
-    font-size: 12px;
-    color: var(--ink);
-    background: var(--paper);
-    border: 1px solid var(--line);
+    border: 1px solid transparent;
     border-radius: 3px;
-    padding: 5px 12px;
+    padding: 3px 8px;
     cursor: pointer;
   }
 
-  button:hover { border-color: var(--muted); }
-  button:disabled { color: var(--muted); border-color: var(--line); cursor: not-allowed; }
-  button:focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
+  .shortcuts button:hover { color: var(--ink); border-color: var(--line); }
+  .shortcuts button:focus-visible { outline: 2px solid var(--indigo); outline-offset: 1px; }
 
-  button.primary {
-    background: var(--indigo);
-    border-color: var(--indigo);
-    color: #fff;
+  /* ---------- 主体 ---------- */
+
+  main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    align-items: start;
+    gap: 0;
   }
-  button.primary:disabled { background: var(--line); border-color: var(--line); color: var(--muted); }
 
-  main { display: flex; align-items: flex-start; }
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
 
-  .videos { flex: 1; min-width: 0; padding: 16px 24px 40px; }
-
-  .videos h2, .batches h2 {
+  h2 {
     font-size: 12px;
     font-weight: 500;
     color: var(--muted);
-    margin: 0 0 10px;
+    margin: 0;
+    letter-spacing: .02em;
   }
 
+  .count { font-size: 11px; color: var(--muted); }
+
+  .videos { padding: 18px 24px 28px; min-width: 0; }
+
+  .video-list { display: flex; flex-direction: column; }
+
   .video {
-    display: flex;
-    align-items: baseline;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 58px 78px 70px;
+    align-items: center;
     gap: 12px;
     width: 100%;
     text-align: left;
-    border: 1px solid var(--line);
-    border-radius: 3px;
-    padding: 9px 12px;
-    margin-bottom: 6px;
-    background: var(--paper);
+    font: inherit;
+    color: var(--ink);
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--line-soft);
+    border-left: 2px solid transparent;
+    padding: 9px 10px 9px 12px;
+    cursor: pointer;
   }
+
+  .video:first-child { border-top: 1px solid var(--line-soft); }
+
+  .video:hover { background: var(--panel); }
 
   .video[aria-selected="true"] {
-    border-color: var(--indigo);
     background: var(--indigo-soft);
+    border-left-color: var(--indigo);
   }
 
-  .video .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .video .size, .video .time { color: var(--muted); font-size: 11px; flex-shrink: 0; }
+  .video:focus-visible { outline: 2px solid var(--indigo); outline-offset: -2px; }
+
+  .video .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .video .dur, .video .size, .video .time { color: var(--muted); font-size: 11px; text-align: right; }
+
+  .video[aria-selected="true"] .dur,
+  .video[aria-selected="true"] .size,
+  .video[aria-selected="true"] .time { color: var(--indigo); }
+
+  .video .dur { font-variant-numeric: tabular-nums; }
 
   .dirs { margin-top: 18px; }
-  .dirs h3 { font-size: 11px; font-weight: 400; color: var(--muted); margin: 0 0 6px; }
-  .dirs .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .dirs[hidden] { display: none; }
+  .dirs .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 
   .dirs button {
+    font: inherit;
     font-size: 12px;
-    padding: 4px 9px;
+    color: var(--ink);
     background: var(--panel);
-    border-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    padding: 4px 10px;
+    cursor: pointer;
   }
+
   .dirs button:hover { border-color: var(--muted); }
+  .dirs button:focus-visible { outline: 2px solid var(--indigo); outline-offset: 1px; }
   .dirs .more { color: var(--muted); font-size: 11px; align-self: center; }
 
+  /* ---------- 右侧抽帧参数 ---------- */
+
   aside {
-    width: clamp(300px, 32vw, 420px);
-    flex-shrink: 0;
     border-left: 1px solid var(--line);
-    padding: 16px 20px 32px;
-    position: sticky;
-    top: 0;
+    padding: 18px 20px 28px;
+    align-self: stretch;
+    min-height: calc(100vh - 140px);
   }
 
-  .field { margin-bottom: 14px; }
-  .field label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; color: var(--muted); font-size: 11px; margin-bottom: 4px; }
 
   select, input[type="number"] {
+    width: 100%;
     font: inherit;
     font-size: 12px;
     color: var(--ink);
@@ -167,78 +229,172 @@
     border: 1px solid var(--line);
     border-radius: 3px;
     padding: 5px 8px;
-    width: 100%;
   }
 
-  .hint { color: var(--muted); font-size: 11px; margin: -6px 0 14px; }
-  .actions { display: flex; gap: 8px; align-items: center; }
+  select:focus-visible, input:focus-visible { outline: 2px solid var(--indigo); outline-offset: 1px; }
+
+  .hint { color: var(--muted); font-size: 11px; margin: -4px 0 14px; }
+
+  .estimate {
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    margin: 18px 0 14px;
+    padding: 12px 0;
+  }
+
+  .estimate .big {
+    font-size: 20px;
+    font-weight: 400;
+    letter-spacing: -.01em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .estimate .big small { font-size: 11px; color: var(--muted); margin-left: 4px; }
+  .estimate .sub { color: var(--muted); font-size: 11px; margin-top: 2px; }
+
+  .actions { display: flex; gap: 8px; }
+
+  .actions button {
+    font: inherit;
+    font-size: 12px;
+    color: var(--ink);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    padding: 6px 14px;
+    cursor: pointer;
+  }
+
+  .actions button.primary {
+    flex: 1;
+    background: var(--indigo);
+    border-color: var(--indigo);
+    color: #fff;
+  }
+
+  .actions button.primary:hover:not(:disabled) { background: #263D4A; border-color: #263D4A; }
+  .actions button:disabled { color: var(--muted); background: var(--paper); border-color: var(--line); cursor: not-allowed; }
+  .actions button:focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
 
   .progress { margin-top: 16px; }
   .progress[hidden] { display: none; }
-  .bar { height: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
+
+  .bar { height: 3px; background: var(--panel); overflow: hidden; border-radius: 2px; }
   .bar i { display: block; height: 100%; width: 0; background: var(--indigo); transition: width .2s linear; }
-  .progress .line { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 6px; gap: 12px; }
+
+  .progress .line {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    color: var(--muted);
+    font-size: 11px;
+    margin-top: 6px;
+  }
 
   .error { color: var(--red); font-size: 12px; margin-top: 12px; }
   .error[hidden] { display: none; }
 
-  .batches { padding: 0 24px 40px; }
+  /* ---------- 批次 ---------- */
+
+  .batches { padding: 0 24px 40px; border-top: 1px solid var(--line); padding-top: 16px; }
 
   .batch {
-    display: flex;
-    align-items: baseline;
-    gap: 12px;
-    border-bottom: 1px solid var(--line);
-    padding: 8px 0;
-    font-size: 12px;
+    display: grid;
+    grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
+    padding: 9px 10px 9px 12px;
+    border-bottom: 1px solid var(--line-soft);
+    border-left: 2px solid transparent;
+    color: var(--ink);
+    text-decoration: none;
   }
 
-  .batch a { color: var(--indigo); text-decoration: none; font-weight: 500; }
-  .batch a:hover { text-decoration: underline; }
-  .batch .grow { flex: 1; min-width: 0; }
-  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 2px; padding: 0 5px; }
-  .tag.built { color: var(--indigo); border-color: var(--indigo); }
-  .empty { color: var(--muted); font-size: 12px; }
+  .batch:first-child { border-top: 1px solid var(--line-soft); }
+  .batch:hover { background: var(--panel); border-left-color: var(--line); }
+  .batch:focus-visible { outline: 2px solid var(--indigo); outline-offset: -2px; }
 
-  @media (max-width: 780px) {
-    main { flex-direction: column; }
-    aside { position: static; width: 100%; border-left: 0; border-top: 1px solid var(--line); }
+  .batch .bname { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .batch .bmeta { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .batch .tags { display: flex; gap: 6px; }
+
+  .tag {
+    font-size: 10px;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    border-radius: 2px;
+    padding: 1px 5px;
+    white-space: nowrap;
+  }
+
+  .tag.built { color: var(--indigo); border-color: #B9C9D1; background: var(--indigo-soft); }
+
+  .empty {
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.9;
+    padding: 18px 2px;
+  }
+
+  .empty code {
+    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    font-size: 11px;
+    color: var(--ink);
+    background: var(--panel);
+    padding: 1px 4px;
+    border-radius: 2px;
+  }
+
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+    aside { border-left: 0; border-top: 1px solid var(--line); min-height: 0; }
+    .videos { padding-bottom: 20px; }
   }
 </style>
 </head>
 <body>
 
 <header>
-  <div class="head-main">
-    <h1>正常样本 · 第一步：选视频抽帧</h1>
-    <form class="dirbar" id="dirbar" autocomplete="off">
-      <input id="dir-input" type="text" spellcheck="false"
-             placeholder="/media/usb/rec" aria-label="视频目录">
-      <button class="go" type="submit">打开</button>
-      <button class="up" type="button" id="dir-up" title="回到上一级目录">上一级</button>
-    </form>
-    <div class="shortcuts" id="shortcuts" hidden></div>
+  <div class="top">
+    <h1>正常样本</h1>
+    <ol class="steps">
+      <li class="on">选视频</li>
+      <li>挑图</li>
+      <li>建库</li>
+    </ol>
+    <div class="bank" id="bank">bank —</div>
   </div>
-  <div class="bank" id="bank">bank：—</div>
+
+  <form class="dirbar" id="dirbar" autocomplete="off">
+    <input id="dir-input" type="text" spellcheck="false" placeholder="/media/usb/rec" aria-label="视频目录">
+    <button class="go" type="submit">打开</button>
+    <button class="up" type="button" id="dir-up" title="回到上一级目录">上一级</button>
+  </form>
+  <div class="shortcuts" id="shortcuts" hidden></div>
 </header>
 
 <main>
   <section class="videos">
-    <h2>可用视频</h2>
-    <div id="video-list"><p class="empty">加载中…</p></div>
+    <div class="sec-head">
+      <h2>目录里的视频</h2>
+      <span class="count" id="video-count"></span>
+    </div>
+    <div class="video-list" id="video-list"><p class="empty">读取中…</p></div>
     <div class="dirs" id="dirs" hidden>
-      <h3>子目录</h3>
+      <h2>子目录</h2>
       <div class="row" id="dir-list"></div>
     </div>
   </section>
 
   <aside>
+    <h2 style="margin-bottom:12px">抽帧设置</h2>
+
     <div class="field">
-      <label for="interval">抽帧间隔</label>
+      <label for="interval">间隔</label>
       <select id="interval">
-        <option value="0.25">0.25 秒（密，样本多）</option>
-        <option value="0.5" selected>0.5 秒（与生产学习一致）</option>
-        <option value="1">1.0 秒（疏，样本少）</option>
+        <option value="0.25">0.25 秒 · 密</option>
+        <option value="0.5" selected>0.5 秒 · 与生产学习一致</option>
+        <option value="1">1.0 秒 · 疏</option>
       </select>
     </div>
 
@@ -246,13 +402,18 @@
       <label for="diff">去重阈值</label>
       <input id="diff" type="number" step="0.1" min="0" value="1.0">
     </div>
-    <p class="hint">相邻两帧的灰度指纹平均差小于该值就跳过。车停着、慢速时的重复帧靠它剔掉。填 0 关闭去重。</p>
+    <p class="hint">相邻两帧的平均灰度差小于它就算重复，直接跳过。车停着那段靠它剔掉。填 0 关闭。</p>
 
     <div class="field">
-      <label for="limit">最多保留帧数</label>
+      <label for="limit">最多留几帧</label>
       <input id="limit" type="number" step="50" min="0" value="0">
     </div>
-    <p class="hint">0 表示不限。长视频建议先设 400 试一遍。</p>
+    <p class="hint">0 表示不限。长视频先设 400 试一遍更稳。</p>
+
+    <div class="estimate" id="estimate">
+      <div class="big">— <small>帧</small></div>
+      <div class="sub">选一个视频后估算</div>
+    </div>
 
     <div class="actions">
       <button class="primary" id="start" disabled>开始抽帧</button>
@@ -272,8 +433,11 @@
 </main>
 
 <section class="batches">
-  <h2>已有批次</h2>
-  <div id="batch-list"><p class="empty">加载中…</p></div>
+  <div class="sec-head">
+    <h2>已有批次</h2>
+    <span class="count" id="batch-count"></span>
+  </div>
+  <div id="batch-list"><p class="empty">读取中…</p></div>
 </section>
 
 <script>
@@ -286,12 +450,56 @@
   var dirInput = document.getElementById('dir-input');
   var upButton = document.getElementById('dir-up');
 
-  function fmtMb(mb) { return mb >= 1024 ? (mb / 1024).toFixed(2) + ' GB' : mb.toFixed(1) + ' MB'; }
-
   function esc(text) {
     return String(text == null ? '' : text).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
+  }
+
+  function fmtMb(mb) {
+    if (mb == null) return '—';
+    return mb >= 1024 ? (mb / 1024).toFixed(2) + ' GB' : mb.toFixed(1) + ' MB';
+  }
+
+  function fmtDuration(seconds) {
+    if (!seconds) return '—';
+    var total = Math.round(seconds);
+    var m = Math.floor(total / 60);
+    var s = total % 60;
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  function selectedVideo() {
+    for (var i = 0; i < state.videos.length; i += 1) {
+      if (state.videos[i].name === state.selected) return state.videos[i];
+    }
+    return null;
+  }
+
+  function renderEstimate() {
+    var box = document.getElementById('estimate');
+    var video = selectedVideo();
+    var interval = parseFloat(document.getElementById('interval').value) || 0.5;
+    var limit = parseInt(document.getElementById('limit').value || '0', 10);
+
+    if (!video) {
+      box.innerHTML = '<div class="big">— <small>帧</small></div>' +
+        '<div class="sub">选一个视频后估算</div>';
+      return;
+    }
+
+    if (!video.duration) {
+      box.innerHTML = '<div class="big">? <small>帧</small></div>' +
+        '<div class="sub">读不出时长，抽完才知道</div>';
+      return;
+    }
+
+    var count = Math.floor(video.duration / interval);
+    if (limit && count > limit) count = limit;
+    box.innerHTML = '<div class="big">' + count + ' <small>帧</small></div>' +
+      '<div class="sub">' + fmtDuration(video.duration) + ' ÷ ' + interval + ' 秒' +
+      (limit && video.duration / interval > limit ? '，按上限 ' + limit + ' 截断' : '') +
+      '；去重后会更少</div>';
   }
 
   function renderShortcuts(items) {
@@ -314,25 +522,35 @@
   function renderVideos(data) {
     var box = document.getElementById('video-list');
     box.innerHTML = '';
+    var counter = document.getElementById('video-count');
+    counter.textContent = data.exists ? (data.videos.length + ' 个') : '';
+
     if (!data.exists) {
       box.innerHTML = '<p class="empty">目录不存在：<code>' + esc(data.dir) + '</code><br>' +
         (data.error ? esc(data.error) + '<br>' : '') +
-        '在上面输入框里改成实际路径，回车打开。</p>';
+        '在上面的输入框里改成实际路径，回车打开。</p>';
       return;
     }
+
     if (!data.videos.length) {
-      box.innerHTML = '<p class="empty">这个目录里没有视频文件' +
-        ((data.dirs && data.dirs.length) ? '，从下面挑个子目录进去看看。' : '。') + '</p>';
+      box.innerHTML = '<p class="empty">这个目录里没有视频文件。' +
+        ((data.dirs && data.dirs.length) ? '下面列了子目录，点进去看看。' : '换个目录试试。') + '</p>';
       return;
     }
+
     data.videos.forEach(function (video) {
-      var button = document.createElement('button');
-      button.className = 'video';
-      button.setAttribute('aria-selected', String(state.selected === video.name));
+      var row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'video';
+      row.setAttribute('aria-selected', String(state.selected === video.name));
 
       var name = document.createElement('span');
       name.className = 'name';
       name.textContent = video.name;
+
+      var dur = document.createElement('span');
+      dur.className = 'dur';
+      dur.textContent = fmtDuration(video.duration);
 
       var size = document.createElement('span');
       size.className = 'size';
@@ -342,16 +560,19 @@
       time.className = 'time';
       time.textContent = video.mtime;
 
-      button.appendChild(name);
-      button.appendChild(size);
-      button.appendChild(time);
-      button.addEventListener('click', function () {
+      row.appendChild(name);
+      row.appendChild(dur);
+      row.appendChild(size);
+      row.appendChild(time);
+
+      row.addEventListener('click', function () {
         if (state.running) return;
         state.selected = video.name;
         startButton.disabled = false;
         renderVideos(data);
+        renderEstimate();
       });
-      box.appendChild(button);
+      box.appendChild(row);
     });
   }
 
@@ -385,7 +606,7 @@
   function renderDir(data) {
     state.dir = data.dir || '';
     state.parent = data.parent || null;
-    // 正在输入时不要被后台返回覆盖掉
+    state.videos = data.videos || [];
     if (document.activeElement !== dirInput) dirInput.value = state.dir;
     upButton.disabled = !state.parent;
     if (!data.exists) {
@@ -395,6 +616,7 @@
     renderShortcuts(data.shortcuts || []);
     renderVideos(data);
     renderDirs(data);
+    renderEstimate();
   }
 
   function loadVideos(dir) {
@@ -410,34 +632,43 @@
 
   function renderBatches(batches) {
     var box = document.getElementById('batch-list');
+    document.getElementById('batch-count').textContent = batches.length ? batches.length + ' 个' : '';
     box.innerHTML = '';
     if (!batches.length) {
-      box.innerHTML = '<p class="empty">还没有批次，先抽一次帧。</p>';
+      box.innerHTML = '<p class="empty">还没有批次。选一个视频、点「开始抽帧」就有了。</p>';
       return;
     }
     batches.forEach(function (item) {
-      var row = document.createElement('div');
+      var row = document.createElement('a');
       row.className = 'batch';
-      var link = document.createElement('a');
-      link.href = '/curate?batch=' + encodeURIComponent(item.batch);
-      link.textContent = item.batch;
-      row.appendChild(link);
-      var grow = document.createElement('span');
-      grow.className = 'grow';
-      grow.textContent = item.frames + ' 帧 · ' + (item.video || '—') + ' · ' + item.created;
-      row.appendChild(grow);
+      row.href = '/curate?batch=' + encodeURIComponent(item.batch);
+
+      var name = document.createElement('span');
+      name.className = 'bname';
+      name.textContent = item.batch;
+
+      var meta = document.createElement('span');
+      meta.className = 'bmeta';
+      meta.textContent = item.frames + ' 帧 · ' + (item.video || '—') + ' · ' + item.created;
+
+      var tags = document.createElement('span');
+      tags.className = 'tags';
       if (item.dropped) {
-        var tag = document.createElement('span');
-        tag.className = 'tag';
-        tag.textContent = '剔除 ' + item.dropped;
-        row.appendChild(tag);
+        var dropped = document.createElement('span');
+        dropped.className = 'tag';
+        dropped.textContent = '剔除 ' + item.dropped;
+        tags.appendChild(dropped);
       }
       if (item.built) {
         var built = document.createElement('span');
         built.className = 'tag built';
         built.textContent = '已建库';
-        row.appendChild(built);
+        tags.appendChild(built);
       }
+
+      row.appendChild(name);
+      row.appendChild(meta);
+      row.appendChild(tags);
       box.appendChild(row);
     });
   }
@@ -521,7 +752,8 @@
     if (!state.running && state.parent) loadVideos(state.parent);
   });
 
-  loadVideos('');
+  document.getElementById('interval').addEventListener('change', renderEstimate);
+  document.getElementById('limit').addEventListener('input', renderEstimate);
 
   fetch('/api/batches').then(function (r) { return r.json(); }).then(function (data) {
     renderBatches(data.batches || []);
@@ -530,10 +762,10 @@
   fetch('/api/bank').then(function (r) { return r.json(); }).then(function (bank) {
     var box = document.getElementById('bank');
     if (!bank.exists) {
-      box.innerHTML = 'bank：<b>尚无</b>';
+      box.innerHTML = 'bank <b>尚无</b>';
       return;
     }
-    box.innerHTML = 'bank：<b>' + (bank.memory || '?') + '</b> 条 · 阈值 ' +
+    box.innerHTML = 'bank <b>' + (bank.memory || '?') + '</b> 条 · 阈值 ' +
       (bank.threshold !== undefined ? bank.threshold.toFixed(3) : '?') +
       ' · ' + bank.mtime;
   });
@@ -548,6 +780,8 @@
       state.poll = setInterval(pollJob, 700);
     }
   });
+
+  loadVideos('');
 </script>
 
 </body>
