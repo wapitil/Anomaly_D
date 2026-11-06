@@ -1,6 +1,6 @@
 """生产视觉链路使用的 OpenCV 相机适配器。
 
-曝光/增益在开流前写死（pipeline.camera.DEFAULT_CONTROLS）：自动曝光会随环境光
+曝光/增益在开流前写死（common.camera.DEFAULT_CONTROLS）：自动曝光会随环境光
 漂移，学习时的 normal bank 和检测时的画面亮度对不上，误报就来了。
 """
 
@@ -8,7 +8,7 @@ import logging
 
 import cv2
 
-from pipeline.camera import apply_controls
+from common.camera import apply_controls
 
 LOG = logging.getLogger("camera")
 

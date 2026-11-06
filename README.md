@@ -15,7 +15,7 @@ python3 main.py
 
 | 路径 | 用途 | 重点 |
 | --- | --- | --- |
-| `core/vision/`（仓库根） | 布面识别、BPU 特征提取、学习建库和异常检测 | 与 PC 侧训练共用，详见 `core/vision/README.md` |
+| `vision/`（仓库根） | 布面识别、BPU 特征提取、学习建库和异常检测 | 与 PC 侧训练共用，详见 `vision/README.md` |
 | `hardware/` | GPIO 输入监听、报警继电器和三色灯 | 所有引脚使用 BOARD 编号 |
 | `data/` | 学习数据、检查图片和异常归档 | 目录名称直接说明数据用途 |
 | `models/` | 当前 normal bank、上一版 bank 和 BPU 模型 | 生产程序只依赖这里保留的三个文件 |

@@ -20,12 +20,12 @@ import time
 from pathlib import Path
 from queue import Empty, Queue
 
-# main.py 在仓库根：仓库根给 core.vision / pipeline
+# main.py 在仓库根：仓库根给 vision / pipeline
 REPO_ROOT = Path(__file__).resolve().parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from core.vision.image_archive import save_anomaly_images
+from vision.detector import save_anomaly_images
 from pipeline import device
 from pipeline.worker import PipelineWorker
 

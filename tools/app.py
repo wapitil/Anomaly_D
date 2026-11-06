@@ -33,7 +33,7 @@ REPO_ROOT = TOOLS_DIR.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from pipeline.camera import (
+from common.camera import (
     FALLBACK_MODE,
     RawMjpegStream,
     V4L2Controls,

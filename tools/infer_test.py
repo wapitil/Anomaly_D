@@ -27,7 +27,7 @@ import cv2
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from core.vision.detect import VisionDetector
+from vision.detector import VisionDetector
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -67,7 +67,7 @@ def iter_images(image_dir):
 
 
 def iter_camera(every, seconds):
-    from core.vision.camera import open_camera
+    from vision.camera import open_camera
 
     cap = open_camera()
     start = time.monotonic()

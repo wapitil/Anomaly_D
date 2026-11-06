@@ -10,8 +10,7 @@
 import logging
 from pathlib import Path
 
-from core.vision.patchcore import build_normal_bank
-from core.vision.train import NormalSampleRecorder
+from vision.learn import NormalSampleRecorder, build_normal_bank
 
 logger = logging.getLogger(__name__)
 

@@ -16,8 +16,8 @@ import time
 from pathlib import Path
 from queue import Empty, Queue
 
-from core.vision.train import CAPTURE_INTERVAL
-from pipeline.detector import DetectionMode
+from vision.learn import CAPTURE_INTERVAL
+from pipeline.inspection import DetectionMode
 from pipeline.learning import LearningMode
 
 logger = logging.getLogger(__name__)

@@ -10,8 +10,7 @@
 import logging
 from pathlib import Path
 
-from core.vision.detect import VisionDetector
-from core.vision.image_archive import save_low_fabric_images
+from vision.detector import VisionDetector, save_low_fabric_images
 
 logger = logging.getLogger(__name__)
 
