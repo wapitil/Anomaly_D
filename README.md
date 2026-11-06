@@ -9,14 +9,16 @@ cd /app/huahong/20260601_pipeline   # 仓库根
 python3 main.py
 ```
 
-仓库根 `main.py` 是唯一生产入口。它组装 GPIO 监听和流水线工作线程，协调学习、检测、报警和图片归档（硬件自检见 `rdk/hardware/test_hardware.py`，测试通过后才启动 main）。生产运行时不要同时启动摄像头预览、拍照工具或独立 RDK Server，它们会占用相同的摄像头、GPIO 或端口。
+仓库根 `main.py` 是唯一生产入口，只做装配和收尾。主循环在 `pipeline/dispatch.py`（固定 0.1s 一拍，`step()` 五件事顺序固定：取事件 → 读通知 → 读结论 → 查线程错误 → 心跳），帧处理在 `pipeline/slots/`（检测、学习两个插槽），GPIO 原语在 `pipeline/device.py`。生产运行时不要同时启动摄像头预览、拍照工具或独立 RDK Server，它们会占用相同的摄像头、GPIO 或端口。
 
 ## 子模块
 
 | 路径 | 用途 | 重点 |
 | --- | --- | --- |
+| `pipeline/dispatch.py` | 调度主循环：四阶段状态机、异常裁决、报警灯 | 推理线程只写共享字段，主循环每拍读最新值，没有通知队列 |
+| `pipeline/slots/` | 检测、学习两个插槽（build / on_event / decide / close） | 相机和 BPU 只被推理线程触碰 |
+| `pipeline/device.py` | GPIO 输入监听、报警继电器 | 出发/到达用双边沿注册 + 回调读电平判方向，引脚 BOARD 编号 |
 | `vision/`（仓库根） | 布面识别、BPU 特征提取、学习建库和异常检测 | 与 PC 侧训练共用，详见 `vision/README.md` |
-| `hardware/` | GPIO 输入监听、报警继电器和三色灯 | 所有引脚使用 BOARD 编号 |
 | `data/` | 学习数据、检查图片和异常归档 | 目录名称直接说明数据用途 |
 | `models/` | 当前 normal bank、上一版 bank 和 BPU 模型 | 生产程序只依赖这里保留的三个文件 |
 | `tools/` | 相机调试台 | 预览/抓拍配对/录制/体检见 `tools/app.py` |
