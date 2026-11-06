@@ -60,6 +60,7 @@ CORESET_RATIO = 0.10
 THRESHOLD_SCALE = 1.10
 
 JOB_LOCK = threading.Lock()
+JOB_THREAD = None  # 当前后台线程，用来判断"任务在跑"还是"线程死了槽位没收尾"
 JOB = {
     "kind": None,
     "stage": "idle",
@@ -165,6 +166,7 @@ def model_info():
         entries.append(
             {
                 "name": item.name,
+                "path": str(item),
                 "size_mb": round(stat.st_size / 1024 / 1024, 1),
                 "mtime": datetime.fromtimestamp(stat.st_mtime).strftime("%m-%d %H:%M"),
             }
@@ -178,6 +180,7 @@ def model_info():
             0,
             {
                 "name": path.name,
+                "path": str(path),
                 "size_mb": round(stat.st_size / 1024 / 1024, 1),
                 "mtime": datetime.fromtimestamp(stat.st_mtime).strftime("%m-%d %H:%M"),
             },
@@ -201,9 +204,16 @@ def remember_model(path):
 
 
 def job_start(kind, batch=None, total=0, note=""):
+    global JOB_THREAD
     with JOB_LOCK:
         if not JOB["finished"]:
-            return False
+            alive = JOB_THREAD is not None and JOB_THREAD.is_alive()
+            if alive:
+                return False
+            # 线程已经死了却没收尾（旧版本崩溃、异常逃出 try 等）：
+            # 把槽位收回来，别让"已有任务在跑"卡死所有人
+            logger.warning("上一个任务线程已退出但未收尾，回收任务槽位")
+            JOB["finished"] = True
         JOB.update(
             kind=kind,
             stage="running",
@@ -252,6 +262,14 @@ def job_snapshot():
 def job_stopping():
     with JOB_LOCK:
         return JOB["stop"]
+
+
+def spawn_job(target, *args):
+    """启动后台任务线程并登记，job_start 靠它判断槽位是否真的被占用。"""
+    global JOB_THREAD
+    thread = threading.Thread(target=target, args=args, daemon=True)
+    JOB_THREAD = thread
+    thread.start()
 
 
 # ---------------------------------------------------------------------------
@@ -415,6 +433,11 @@ def build_thread(batch, dropped):
 
             archive_bank(BANK_PATH)
 
+        def progress(done, total, note):
+            if job_stopping():
+                raise RuntimeError("已手动停止")
+            job_update(done=done, total=total, note=note)
+
         stats = build_bank(
             batch_dir / "original",
             BANK_PATH,
@@ -422,9 +445,7 @@ def build_thread(batch, dropped):
             coreset_ratio=CORESET_RATIO,
             threshold_scale=THRESHOLD_SCALE,
             images=names,
-            progress=lambda done, total, note: job_update(
-                done=done, total=total, note=note
-            ),
+            progress=progress,
             # 这些帧已经逐张人工挑过，不再按亮斑判据自动删图
             bright_filter=False,
         )
@@ -672,11 +693,9 @@ def api_extract():
     if not job_start("extract", batch=batch):
         return jsonify({"ok": False, "error": "已有任务在跑，等它结束"}), 409
 
-    threading.Thread(
-        target=extract_thread,
-        args=(video_path, interval, diff, limit, quality, batch),
-        daemon=True,
-    ).start()
+    spawn_job(
+        extract_thread, video_path, interval, diff, limit, quality, batch
+    )
     return jsonify({"ok": True, "batch": batch})
 
 
@@ -691,9 +710,7 @@ def api_build():
     if not job_start("build", batch=batch_dir.name):
         return jsonify({"ok": False, "error": "已有任务在跑，等它结束"}), 409
 
-    threading.Thread(
-        target=build_thread, args=(batch_dir.name, dropped), daemon=True
-    ).start()
+    spawn_job(build_thread, batch_dir.name, dropped)
     return jsonify({"ok": True})
 
 
@@ -749,23 +766,24 @@ def api_models():
 
 @app.post("/api/model")
 def api_model():
-    global MODEL_PATH
+    global MODEL_PATH, MODEL_DIR
 
     payload = request.get_json(silent=True) or {}
-    raw = (payload.get("path") or "").strip()
+    raw = str(payload.get("path") or "").strip().strip('"').strip("'")
     if not raw:
-        return jsonify({"ok": False, "error": "缺少 path"}), 400
+        return jsonify({"ok": False, "error": "没有填路径"}), 400
 
     path = Path(raw).expanduser()
     if not path.is_absolute():
-        path = MODEL_DIR / path
+        # 相对路径先按启动目录（cwd）解析，找不到再按 models/ 目录
+        candidate = Path.cwd() / path
+        path = candidate if candidate.is_file() else MODEL_DIR / path
     path = path.resolve()
-    if path.suffix.lower() != ".bin":
-        return jsonify({"ok": False, "error": f"只接受 .bin: {path.name}"}), 400
     if not path.is_file():
-        return jsonify({"ok": False, "error": f"模型文件不存在: {path}"}), 404
+        return jsonify({"ok": False, "error": f"文件不存在: {path}"}), 404
 
     MODEL_PATH = path
+    MODEL_DIR = path.parent
     remember_model(path)
     logger.info("建库模型切换为: %s", path)
     return jsonify({"ok": True, "current": str(path), "name": path.name})
@@ -805,10 +823,92 @@ def local_ipv4s():
     return addrs
 
 
+def cli_build(args):
+    """手动建库：不进网页，直接把某个批次的保留帧建成 bank。
+
+    剔除清单从批次的 kept.json 读（页面上按 S 保存过的那份）；
+    没有就全用。额外要剔的可以 --drop 补充。
+    """
+    global BATCH_ROOT, MODEL_PATH, LAST_MODEL_FILE
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+
+    BATCH_ROOT = Path(args.batch_root).expanduser().resolve()
+    LAST_MODEL_FILE = BATCH_ROOT / ".model"
+    if args.model:
+        MODEL_PATH = Path(args.model).expanduser().resolve()
+    else:
+        remembered_model = read_json(LAST_MODEL_FILE, None)
+        if isinstance(remembered_model, str) and Path(remembered_model).is_file():
+            MODEL_PATH = Path(remembered_model)
+    if not Path(MODEL_PATH).is_file():
+        raise SystemExit(f"模型文件不存在: {MODEL_PATH}（用 --model 指一个 .bin）")
+
+    batch_dir = BATCH_ROOT / args.build
+    index = read_json(batch_dir / "index.json", None)
+    if not index or not index.get("frames"):
+        raise SystemExit(f"批次不存在或没有 index.json: {batch_dir}")
+
+    all_files = [frame["file"] for frame in index["frames"]]
+    kept = read_json(batch_dir / "kept.json", {"dropped": []}) or {"dropped": []}
+    dropped = set(kept.get("dropped") or [])
+    dropped.update(args.drop or [])
+    names = [name for name in all_files if name not in dropped]
+    if len(names) < 2:
+        raise SystemExit(f"保留帧太少（{len(names)} 张），至少 2 张")
+
+    logger.info(
+        "手动建库: 批次 %s  共 %d 帧  剔除 %d  参与 %d",
+        args.build, len(all_files), len(dropped), len(names),
+    )
+    logger.info("模型: %s", MODEL_PATH)
+
+    if BANK_PATH.exists():
+        from pipeline.tasks.learn import archive_bank
+
+        archive_bank(BANK_PATH)
+
+    stats = build_bank(
+        batch_dir / "original",
+        BANK_PATH,
+        model_path=MODEL_PATH,
+        coreset_ratio=CORESET_RATIO,
+        threshold_scale=THRESHOLD_SCALE,
+        images=names,
+        bright_filter=False,
+    )
+    stats["batch"] = args.build
+    stats["built_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    stats["model"] = Path(MODEL_PATH).name
+    stats["model_path"] = str(MODEL_PATH)
+    stats["coreset_ratio"] = CORESET_RATIO
+    stats["threshold_scale"] = THRESHOLD_SCALE
+    stats["kept"] = len(names)
+    stats["dropped"] = len(dropped)
+    (batch_dir / "build.json").write_text(
+        json.dumps(stats, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    logger.info(
+        "建库完成: %d 帧参与 · memory %d 条 · 阈值 %.4f · bank %s",
+        stats["kept"], stats["memory"], stats["threshold"], stats["bank"],
+    )
+
+
 def main():
     global BATCH_ROOT, VIDEO_DIR, LAST_DIR_FILE, MODEL_PATH, LAST_MODEL_FILE
 
-    parser = argparse.ArgumentParser(description="正常样本一条龙（抽帧 / 挑图 / 建库）")
+    parser = argparse.ArgumentParser(
+        description="正常样本一条龙（抽帧 / 挑图 / 建库）。"
+        "手动建库：--build 批次名",
+    )
+    parser.add_argument(
+        "--build", metavar="批次名", default=None,
+        help="不进网页，直接给这个批次建库（剔除清单用批次里的 kept.json）",
+    )
+    parser.add_argument(
+        "--drop", nargs="*", default=None, metavar="文件名",
+        help="配合 --build，额外再剔掉的帧，如 --drop 000003.jpg 000007.jpg",
+    )
     parser.add_argument(
         "--video-dir",
         default=None,
@@ -825,6 +925,10 @@ def main():
     parser.add_argument("--host", default="0.0.0.0", help="监听地址")
     parser.add_argument("--port", type=int, default=8010, help="监听端口")
     args = parser.parse_args()
+
+    if args.build:
+        cli_build(args)
+        return
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 

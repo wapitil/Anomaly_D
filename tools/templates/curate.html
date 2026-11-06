@@ -76,20 +76,21 @@
 
   .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-  select#model-select {
-    max-width: 230px;
+  input#model-input {
+    width: 300px;
     font-size: 11px;
     color: var(--ink);
     background: var(--panel);
     border: 1px solid transparent;
     border-radius: 3px;
     padding: 4px 8px;
+    font-variant-numeric: tabular-nums;
   }
 
-  select#model-select:hover { border-color: var(--line); }
-  select#model-select:focus-visible { outline: 2px solid var(--indigo); outline-offset: 1px; }
-  select#model-select:disabled { color: var(--muted); }
-  select#model-select.warn { color: var(--ochre); border-color: var(--ochre); }
+  input#model-input:hover { border-color: var(--line); }
+  input#model-input:focus-visible { outline: 2px solid var(--indigo); outline-offset: 1px; border-color: var(--line); }
+  input#model-input::placeholder { color: var(--muted); }
+  input#model-input.warn { color: var(--ochre); border-color: var(--ochre); }
 
   .controls button {
     font-size: 12px;
@@ -339,9 +340,19 @@
 
   .build[hidden] { display: none; }
 
-  .build .head { display: flex; justify-content: space-between; font-size: 12px; }
+  .build .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
   .build .head b { font-weight: 500; }
   .build .head span { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .build .head button {
+    font-size: 11px;
+    color: var(--red);
+    background: var(--paper);
+    border: 1px solid #D9BDB8;
+    border-radius: 2px;
+    padding: 1px 8px;
+    cursor: pointer;
+  }
+  .build .head button:hover { background: #FBF3F2; }
 
   .build .bar { height: 3px; background: var(--panel); margin: 8px 0 6px; overflow: hidden; border-radius: 2px; }
   .build .bar i { display: block; height: 100%; width: 0; background: var(--indigo); transition: width .2s linear; }
@@ -376,7 +387,9 @@
   </div>
   <div class="controls">
     <a class="back" href="/">← 换视频</a>
-    <select id="model-select" title="建库用的 BPU 模型"></select>
+    <input id="model-input" list="model-list" spellcheck="false"
+           placeholder="模型 .bin 的路径，回车应用" title="建库用的 BPU 模型：直接填任意路径，或从下拉里选">
+    <datalist id="model-list"></datalist>
     <span class="dirty" id="dirty" hidden>未保存</span>
     <button id="save">保存清单</button>
     <button class="primary" id="build">建库</button>
@@ -426,7 +439,11 @@
 </div>
 
 <div class="build" id="build-panel" hidden>
-  <div class="head"><b id="build-title">建库中</b><span id="build-elapsed"></span></div>
+  <div class="head">
+    <b id="build-title">建库中</b>
+    <span id="build-elapsed"></span>
+    <button id="build-stop" hidden>停止</button>
+  </div>
   <div class="bar"><i id="build-bar"></i></div>
   <div class="msg" id="build-msg"></div>
 </div>
@@ -443,7 +460,8 @@
   var zoom = document.getElementById('zoom');
   var zoomImg = document.getElementById('zoom-img');
   var buildButton = document.getElementById('build');
-  var modelSelect = document.getElementById('model-select');
+  var modelInput = document.getElementById('model-input');
+  var modelList = document.getElementById('model-list');
 
   function frameUrl(kind, file) {
     return '/frames/' + kind + '/' + encodeURIComponent(BATCH) + '/' + encodeURIComponent(file);
@@ -559,49 +577,48 @@
 
   function renderModels(data) {
     state.model = data;
-    modelSelect.innerHTML = '';
-    var models = data.models || [];
-    if (!models.length) {
-      var placeholder = document.createElement('option');
-      placeholder.value = '';
-      placeholder.textContent = 'models/ 下没有 .bin';
-      modelSelect.appendChild(placeholder);
-      modelSelect.disabled = true;
-      modelSelect.className = 'warn';
-    } else {
-      modelSelect.disabled = false;
-      modelSelect.className = data.exists ? '' : 'warn';
-      models.forEach(function (item) {
-        var option = document.createElement('option');
-        option.value = item.name;
-        option.textContent = item.name;
-        option.selected = item.name === data.name;
-        modelSelect.appendChild(option);
-      });
+    modelList.innerHTML = '';
+    (data.models || []).forEach(function (item) {
+      var option = document.createElement('option');
+      option.value = item.path;
+      option.label = item.name + ' · ' + item.size_mb + ' MB';
+      modelList.appendChild(option);
+    });
+    if (document.activeElement !== modelInput) {
+      modelInput.value = data.current || '';
     }
-    modelSelect.title = data.exists
-      ? ('建库用的模型：' + data.current)
-      : ('模型文件不存在：' + data.current + '\n把 .bin 放进 models/ 或换一个');
+    modelInput.className = data.exists ? '' : 'warn';
+    modelInput.title = data.exists
+      ? ('建库用的模型：' + data.current + '，回车换别的路径')
+      : ('模型文件不存在：' + data.current + '\n直接在框里填一个有效的 .bin 路径，回车');
   }
 
-  modelSelect.addEventListener('change', function () {
-    if (!modelSelect.value) return;
-    modelSelect.disabled = true;
+  function applyModel() {
+    var value = modelInput.value.trim();
+    if (!value || (state.model && value === state.model.current)) return;
+    modelInput.disabled = true;
     fetch('/api/model', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: modelSelect.value })
+      body: JSON.stringify({ path: value })
     }).then(function (r) { return r.json(); }).then(function (data) {
       if (!data.ok) {
-        alert('换不了这个模型：' + (data.error || '未知错误'));
-        modelSelect.disabled = false;
-        return;
+        alert('模型没换成：' + (data.error || '未知错误'));
       }
       return fetch('/api/models').then(function (r) { return r.json(); }).then(renderModels);
     }).catch(function () {
       alert('换模型失败：连不上服务');
-      modelSelect.disabled = false;
+    }).finally(function () {
+      modelInput.disabled = false;
     });
+  }
+
+  modelInput.addEventListener('change', applyModel);
+  modelInput.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      applyModel();
+    }
   });
 
   function move(step) {
@@ -649,18 +666,22 @@
     document.getElementById('build-elapsed').textContent = elapsed || '';
   }
 
+  var buildStop = document.getElementById('build-stop');
+
   function pollBuild() {
     fetch('/api/job').then(function (r) { return r.json(); }).then(function (job) {
       if (job.kind !== 'build') return;
       var percent = job.total ? Math.min(100, Math.round(job.done / job.total * 100)) : 0;
       if (!job.finished) {
         setBuildPanel('建库中', percent, job.note || '运行中', job.elapsed + 's');
+        buildStop.hidden = false;
         return;
       }
       clearInterval(state.poll);
       state.poll = null;
       state.building = false;
       buildButton.disabled = false;
+      buildStop.hidden = true;
 
       var panel = document.getElementById('build-panel');
       if (job.error) {
@@ -702,6 +723,7 @@
       .then(function (r) { return r.json(); })
       .then(function (data) {
         if (!data.ok) throw new Error(data.error || '启动失败');
+        buildStop.hidden = false;
         state.poll = setInterval(pollBuild, 600);
       })
       .catch(function (error) {
@@ -710,9 +732,30 @@
         var panel = document.getElementById('build-panel');
         panel.className = 'build failed';
         document.getElementById('build-title').textContent = '建库失败';
-        document.getElementById('build-msg').textContent = error.message;
+        // 409 时把当前在跑的任务也显示出来，别只给一句"等它结束"
+        fetch('/api/job').then(function (r) { return r.json(); }).then(function (job) {
+          var running = (!job.finished && job.kind)
+            ? '正在跑：' + (job.kind === 'build' ? '建库' : '抽帧') +
+              (job.batch ? '（批次 ' + job.batch + '）' : '') +
+              ' · ' + (job.note || '') + ' · ' + job.elapsed + 's（浮窗里可以停止）'
+            : null;
+          document.getElementById('build-msg').textContent = running || error.message;
+        }).catch(function () {
+          document.getElementById('build-msg').textContent = error.message;
+        });
       });
   }
+
+  buildStop.addEventListener('click', function () {
+    buildStop.disabled = true;
+    fetch('/api/job/stop', { method: 'POST' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data.ok) alert(data.error || '停不了');
+        buildStop.disabled = false;
+      })
+      .catch(function () { buildStop.disabled = false; });
+  });
 
   document.getElementById('toggle-drop').addEventListener('click', toggleDrop);
   document.getElementById('save').addEventListener('click', function () {
