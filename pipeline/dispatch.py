@@ -5,10 +5,10 @@
 
 step() 的顺序不能换：
 1. 取事件      队列非阻塞逐条取，处理停机/复机/学习/出发/到达；
-2. 读通知      学习完成/失败、插槽起不来的边沿（靠 note_at 时间戳变化识别）；
+2. 读通知      学习完成/失败、任务起不来的边沿（靠 note_at 时间戳变化识别）；
 3. 读结论      新异常 → 阶段切 alert、开报警灯，等人工裁决；
 4. 查线程错误  推理线程抛了异常就地记日志；
-5. 心跳        每 BEAT 秒一行，阶段/插槽/待裁决状态一目了然。
+5. 心跳        每 BEAT 秒一行，阶段/任务/待裁决状态一目了然。
 
 四阶段状态机：running(检测中) → alert(异常) → halted(停机) 是异常的处理链，
 alert 是人在看图，halted 是人已确认真异常；learning(学习中) 是从 running
@@ -17,6 +17,8 @@ alert 是人在看图，halted 是人已确认真异常；learning(学习中) �
 
 import logging
 import time
+
+from worker import InferWorker
 
 from pipeline import device
 from vision.detector import save_anomaly_images
@@ -36,7 +38,7 @@ PHASE_CN = {
 
 
 class Dispatcher:
-    def __init__(self, worker, events, data_dir):
+    def __init__(self, worker: InferWorker, events, data_dir):
         self.worker = worker
         self.events = events
         self.data_dir = data_dir
@@ -135,13 +137,13 @@ class Dispatcher:
                     PHASE_CN[self.phase],
                 )
                 return
-            # 学习要占用相机：推理线程会先释放检测插槽再准备学习。
+            # 学习要占用相机：推理线程会先释放检测任务再准备学习。
             self.worker.switch("learn")
             self.phase = "learning"
             logger.info("收到学习请求，等待车离开出发位")
             return
 
-        # 出发 / 到达：转给推理线程的当前插槽
+        # 出发 / 到达：转给推理线程的当前任务
         self.worker.send_event(event)
 
     # ---- 2. 通知 ----
@@ -159,11 +161,11 @@ class Dispatcher:
             self.phase = "running"
             logger.error("学习流程失败: %s", payload)
         elif kind == "not_ready":
-            logger.warning("插槽未能启动，设备保持空闲")
+            logger.warning("任务未能启动，设备保持空闲")
         elif kind == "start_failed":
-            logger.error("插槽启动失败: %s", payload)
+            logger.error("任务启动失败: %s", payload)
             if self.phase == "learning":
-                # 学习插槽没起来，阶段别卡在 learning 里出不来。
+                # 学习任务没起来，阶段别卡在 learning 里出不来。
                 self.phase = "running"
 
     # ---- 3. 结论 ----
@@ -188,7 +190,7 @@ class Dispatcher:
     def _read_error(self):
         if self.worker.error is None:
             return
-        logger.error("推理线程异常，当前插槽已停止: %s", self.worker.error)
+        logger.error("推理线程异常，当前任务已停止: %s", self.worker.error)
         self.worker.error = None
         if self.phase == "learning":
             self.phase = "running"
@@ -197,11 +199,11 @@ class Dispatcher:
 
     def _beat(self, now):
         self.last_beat = now
-        slot = self.worker.slot_name or "空闲"
+        task = self.worker.task_name or "空闲"
         pending = "有" if self.anomaly is not None else "无"
         logger.info(
-            "[心跳] 阶段=%s 插槽=%s 待裁决=%s",
+            "[心跳] 阶段=%s 任务=%s 待裁决=%s",
             PHASE_CN[self.phase],
-            slot,
+            task,
             pending,
         )

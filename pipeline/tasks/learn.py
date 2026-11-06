@@ -1,4 +1,4 @@
-"""学习插槽：出发/到达夹住的整趟行程采正常样本，采完自动建库。
+"""学习任务：出发/到达夹住的整趟行程采正常样本，采完自动建库。
 
 只描述"学习这一趟怎么跑"，节奏和阶段由 dispatch.py 负责：
 - build()    归档旧 bank、清空样本目录、提前打开并预热相机；
@@ -26,7 +26,7 @@ def archive_current_bank(bank):
     logger.warning("旧 normal bank 已归档: %s", previous)
 
 
-class LearnSlot:
+class LearnTask:
     name = "学习"
 
     def __init__(self, bank_path, data_dir, learning_trips=2):
@@ -39,7 +39,7 @@ class LearnSlot:
     def build(self):
         archive_current_bank(self.bank_path)
         self.recorder.prepare()
-        logger.info("学习插槽已就绪，等待车离开出发位: %s", self.recorder.image_dir)
+        logger.info("学习任务已就绪，等待车离开出发位: %s", self.recorder.image_dir)
         return True
 
     def on_event(self, event):

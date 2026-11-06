@@ -1,7 +1,7 @@
 """板端生产入口。没有参数、没有模拟：事件从 GPIO 来，结论写归档目录。
 
 整份文件只做"装配 + 收尾"：事件队列、推理线程和调度器在这里接起来。
-循环在 pipeline/dispatch.py，帧处理在 pipeline/slots/，算法在 vision/。
+循环在 pipeline/dispatch.py，帧处理在 pipeline/tasks/，算法在 vision/。
 
     python main.py
 

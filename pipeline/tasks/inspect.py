@@ -1,4 +1,4 @@
-"""检测插槽：出发到到达之间，按固定周期判一帧。
+"""检测任务：出发到到达之间，按固定周期判一帧。
 
 只描述"检测这一趟怎么跑"，节奏和阶段由 dispatch.py 负责：
 - build()    加载 normal bank、启动 BPU、开相机；bank 不存在时返回 False；
@@ -16,7 +16,7 @@ from vision.detector import VisionDetector
 logger = logging.getLogger(__name__)
 
 
-class InspectSlot:
+class InspectTask:
     name = "检测"
 
     def __init__(self, bank_path, data_dir):
@@ -52,7 +52,7 @@ class InspectSlot:
             self.trip_active = False
             logger.info("车已到停车位，本趟正式检测结束")
 
-        return False  # 检测插槽永远自己不会"干完"
+        return False  # 检测任务永远自己不会"干完"
 
     def active(self):
         """推理线程只在趟内且未暂停时驱动 decide。"""
