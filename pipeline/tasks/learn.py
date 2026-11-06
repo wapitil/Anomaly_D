@@ -16,14 +16,27 @@ from vision.learn import Recorder, build_bank
 logger = logging.getLogger(__name__)
 
 
-def archive_current_bank(bank):
-    """把当前 normal bank 改名归档，为重建腾出位置。"""
+from datetime import datetime
+
+
+def archive_bank(bank, max_keep=5):
+    """把旧 bank 按时间戳归档到同级 archive 目录，为重建腾出位置。"""
     path = Path(bank)
     if not path.exists():
         return
-    previous = path.with_name("previous_bank.npz")
+
+    target_dir = path.parent / "archive"
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    previous = target_dir / f"{path.stem}.{stamp}{path.suffix}"
     path.replace(previous)
-    logger.warning("旧 normal bank 已归档: %s", previous)
+    logger.warning("旧 bank 已归档: %s", previous)
+
+    archives = sorted(target_dir.glob(f"{path.stem}.*{path.suffix}"))
+    for old in archives[:-max_keep]:
+        old.unlink()
+        logger.warning("清理旧归档: %s", old)
 
 
 class LearnTask:
@@ -37,7 +50,7 @@ class LearnTask:
         )
 
     def build(self):
-        archive_current_bank(self.bank_path)
+        archive_bank(self.bank_path)
         self.recorder.prepare()
         logger.info("学习任务已就绪，等待车离开出发位: %s", self.recorder.image_dir)
         return True
@@ -45,27 +58,31 @@ class LearnTask:
     def on_event(self, event):
         """处理位置事件；两趟全部采集完成时返回 True。"""
         if event == "出发":
-            if not self.recorder.is_recording:
-                self.recorder.start_trip()
-                logger.info("车已出发，开始本趟固定周期学习")
+            if self.recorder.trip.start():
+                logger.info(
+                    "车已出发，开始第 %d/%d 趟学习",
+                    self.recorder.trip.done + 1,
+                    self.recorder.trip.total,
+                )
             return False
 
         if event == "到达":
-            if not self.recorder.is_recording:
+            if not self.recorder.trip.active:
                 return False
             if not self.recorder.finish_trip():
                 return False
-            if self.recorder.is_complete():
+            if self.recorder.trip.complete():
                 return True
             logger.info(
-                "第 %d/%d 趟学习完成，等待下一趟出发",
-                self.recorder.completed_trips,
-                self.recorder.learning_trips,
+                "第 %d/%d 趟学习完成（frames=%d），等待下一趟出发",
+                self.recorder.trip.done,
+                self.recorder.trip.total,
+                self.recorder.trip.frames,
             )
         return False
 
     def active(self):
-        return self.recorder.is_recording
+        return self.recorder.trip.active
 
     def decide(self):
         self.recorder.capture_once()

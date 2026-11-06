@@ -45,4 +45,9 @@ def open_camera(index=CAMERA_INDEX):
     if not cap.isOpened():
         raise RuntimeError("摄像头打开失败")
     configure_camera(cap)
+
+    # 预热：头几帧常是废帧（曝光刚固定、驱动缓冲未满），读掉它们，
+    # 调用方拿到的第一帧就是稳定画面。学习帧号和检测首拍都依赖这一点。
+    for _ in range(5):
+        cap.read()
     return cap

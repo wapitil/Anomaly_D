@@ -10,7 +10,6 @@ bank 当成正常学掉。历史分割方案见 backup/fabric_mask/roi.py。
 """
 
 import logging
-import time
 from pathlib import Path
 
 import cv2
@@ -39,108 +38,97 @@ PATCH_COUNT = PATCH_ROWS * PATCH_COLUMNS
 # ---------------------------------------------------------------------------
 
 
-class Recorder:
-    """车跑两趟，每 0.5 秒存一张 320x180 图，作为正常库的原料。"""
+class Trip:
+    """一趟行程的状态记账：防重入开始、空趟不计、完成判定。
 
-    def __init__(self, image_dir, learning_trips=2, start_delay_seconds=0):
+    谁在"按趟干活"谁就持有一个 Trip；Recorder 用它数学习趟数。
+    """
+
+    def __init__(self, total):
+        self.total = total   # 一共要跑几趟
+        self.done = 0        # 已完成几趟
+        self.active = False  # 本趟进行中
+        self.frames = 0      # 本趟已存帧数
+
+    def start(self):
+        """开始一趟。已在进行中时返回 False（事件抖动防重入）。"""
+        if self.active:
+            return False
+        self.active = True
+        self.frames = 0
+        return True
+
+    def finish(self):
+        """结束一趟。不在趟中或空趟（一帧没干）都返回 False 且不计入。"""
+        if not self.active:
+            return False
+        self.active = False
+        if self.frames == 0:
+            return False
+        self.done += 1
+        return True
+
+    def complete(self):
+        return self.done >= self.total
+
+
+class Recorder:
+    """车跑两趟，每 0.5 秒存一张 320x180 图，作为正常库的原料。
+
+    只管"怎么采、采成什么样"；0.5s 的节奏在 worker 的 _tick_if_due 里。
+    """
+
+    def __init__(self, image_dir, learning_trips=2):
         self.image_dir = Path(image_dir)
-        self.learning_trips = learning_trips
-        self.start_delay_seconds = start_delay_seconds
-        self.is_recording = False
-        self.saved_count = 0
-        self.completed_trips = 0
-        self.current_frame_count = 0
+        self.trip = Trip(learning_trips)
         self._cap = None
-        self._recording_starts_at = None
 
     def prepare(self):
-        """清空上次图片，提前打开并预热本次学习使用的摄像头。"""
+        """清空上次图片，提前打开相机（open_camera 内部已预热 5 帧）。"""
         self.close()
+
+        # 清空 image_dir 里的 *.png
         self.image_dir.mkdir(parents=True, exist_ok=True)
+        for p in self.image_dir.glob("*.png"):
+            p.unlink()
 
-        for image_path in self.image_dir.glob("*.png"):
-            image_path.unlink()
-
-        self.saved_count = 0
-        self.completed_trips = 0
-        self.current_frame_count = 0
-        self._recording_starts_at = None
+        self.trip = Trip(self.trip.total)
         self._cap = open_camera()
-
-        # 摄像头在车出发前预热，首帧延迟不会改变学习帧号。
-        for _ in range(5):
-            self._cap.read()
         logger.info("正常学习目录已准备: %s", self.image_dir)
 
     def start_trip(self):
-        """车离开出发位后开始记录本趟。
-
-        出发事件本身就代表「车动了」，起点停留段已被排除在窗口外，所以默认
-        不再需要延时；start_delay_seconds 只在需要避开起步抖动的现场用。
-        """
-        if self.is_recording:
-            return
-
-        self.current_frame_count = 0
-        self.is_recording = True
-        self._recording_starts_at = time.monotonic() + self.start_delay_seconds
-        logger.info(
-            "第 %d/%d 趟开始学习（延时 %.1f 秒）",
-            self.completed_trips + 1,
-            self.learning_trips,
-            self.start_delay_seconds,
-        )
+        """车离开出发位后开始记录本趟；事件抖动时静默忽略。"""
+        self.trip.start()
 
     def finish_trip(self):
-        """车到停车位后结束本趟。没有采到帧的趟不计入。"""
-        self.is_recording = False
-        self._recording_starts_at = None
-
-        if self.current_frame_count == 0:
-            logger.warning("本趟在等待期间结束，没有计入学习趟数")
+        """车到停车位后结束本趟。空趟或重复的到达事件返回 False。"""
+        if not self.trip.finish():
+            logger.warning("本趟没有采到帧，不计入学习趟数")
             return False
-
-        self.completed_trips += 1
-        logger.info(
-            "第 %d/%d 趟学习完成: frames=%d",
-            self.completed_trips,
-            self.learning_trips,
-            self.current_frame_count,
-        )
         return True
 
-    def is_complete(self):
-        return self.completed_trips >= self.learning_trips
-
     def close(self):
-        self.is_recording = False
-        self._recording_starts_at = None
+        self.trip.active = False
         if self._cap is not None:
             self._cap.release()
             self._cap = None
 
     def capture_once(self):
-        """固定周期到达时拍一张，处理结束后主循环继续接收位置事件。"""
-        if time.monotonic() < self._recording_starts_at:
-            self._cap.grab()
-            return
-
+        """固定周期到达时拍一张，缩到模型输入尺寸落盘。"""
         ok, frame = self._cap.read()
         if not ok:
             raise RuntimeError("摄像头读取画面失败")
 
-        trip_number = self.completed_trips + 1
         image_path = self.image_dir / (
-            f"trip{trip_number:02d}_{self.current_frame_count:04d}.png"
+            f"trip{self.trip.done + 1:02d}_{self.trip.frames:04d}.png"
         )
-        self.current_frame_count += 1
+        self.trip.frames += 1
 
         small = cv2.resize(
             frame, (IMAGE_WIDTH, IMAGE_HEIGHT), interpolation=cv2.INTER_AREA
         )
         if not cv2.imwrite(str(image_path), small):
             raise RuntimeError(f"正常样本保存失败: {image_path}")
-        self.saved_count += 1
         logger.info("已保存正常样本: %s", image_path)
 
 
@@ -314,9 +302,7 @@ def build_bank(
             patches = fuse(layer2, layer3)
             image_index = len(image_features)
             image_features.append(patches)
-            all_image_indices.append(
-                np.full(len(patches), image_index, dtype=np.int32)
-            )
+            all_image_indices.append(np.full(len(patches), image_index, dtype=np.int32))
             logger.info(
                 "特征已提取: %s patches=%d/%d",
                 image_path,
