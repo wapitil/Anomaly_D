@@ -46,7 +46,7 @@ class LearnTask:
         self.bank_path = Path(bank_path)
         self.recorder = Recorder(
             image_dir=Path(data_dir) / "normal",
-            learning_trips=learning_trips,
+            total=learning_trips,
         )
 
     def build(self):

@@ -8,6 +8,7 @@
 数据目录统一在仓库根 data/，模型在 models/：
     data/normal/     学习采到的正常样本（建库输入，每次学习前清空）
     data/anomaly/    异常归档（待确认 / 停机 / 误报）
+    data/HB_APP/     视频抽帧批次（体检台挑样本，tools/curate_*.py 用）
     models/cur_feat.npz   当前生效的 normal bank
 """
 

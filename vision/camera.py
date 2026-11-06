@@ -37,7 +37,12 @@ def open_camera(index=CAMERA_INDEX):
         LOG.warning("相机参数问题: %s", "；".join(issues))
     exposure = written.get("exposure_time_absolute")
     if exposure:
-        LOG.info("相机 %s 固定曝光: %sµs，gain=%s", index, exposure * 100, written.get("gain"))
+        LOG.info(
+            "相机 %s 固定曝光: %sµs，gain=%s",
+            index,
+            exposure * 100,
+            written.get("gain"),
+        )
     else:
         LOG.warning("相机 %s 曝光未能确认固定，检测亮度可能漂移", index)
 

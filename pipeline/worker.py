@@ -91,13 +91,13 @@ class InferWorker(threading.Thread):
         except Empty:
             return (None, None)
 
-    # ---- 指令处理（都在本线程内执行，相机无并发）----
+    # ---- 指令处理（都在worker线程内执行）----
 
     def _switch(self, name):
         self._close_task()
         if name is None:
             self.task_name = None
-            logger.info("任务已关闭，回空闲")
+            logger.info("非列表任务，返回")
             return
 
         task = TASKS[name](bank_path=self.bank_path, data_dir=self.data_dir)
@@ -143,7 +143,7 @@ class InferWorker(threading.Thread):
         self._switch("inspect")
 
     def _close_task(self):
-        "关闭旧"
+        "关闭旧任务"
         if self.task is not None:
             self.task.close()
             self.task = None

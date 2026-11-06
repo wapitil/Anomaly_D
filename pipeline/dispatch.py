@@ -92,8 +92,7 @@ class Dispatcher:
     def _handle_event(self, event):
         """主循环状态机：停机/复机在本地处置，位置事件转给推理线程。
 
-        停机/复机事件目前没有来源（server 已移入 backup/），保留分支以便
-        后续重新接入命令通道时无需改动。
+        主线程只负责接受指令，不负责后续的指令的执行。
         """
         if event == "停机":
             if self.phase == "halted":  # 重复的停机命令，静默吞掉

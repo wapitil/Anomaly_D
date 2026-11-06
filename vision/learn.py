@@ -21,6 +21,7 @@ from vision.model import (
     IMAGE_HEIGHT,
     IMAGE_WIDTH,
     BpuFeatureExtractor,
+    prep_frame,
 )
 
 logger = logging.getLogger(__name__)
@@ -45,10 +46,10 @@ class Trip:
     """
 
     def __init__(self, total):
-        self.total = total   # 一共要跑几趟
-        self.done = 0        # 已完成几趟
+        self.total = total  # 一共要跑几趟
+        self.done = 0  # 已完成几趟
         self.active = False  # 本趟进行中
-        self.frames = 0      # 本趟已存帧数
+        self.frames = 0  # 本趟已存帧数
 
     def start(self):
         """开始一趟。已在进行中时返回 False（事件抖动防重入）。"""
@@ -78,9 +79,9 @@ class Recorder:
     只管"怎么采、采成什么样"；0.5s 的节奏在 worker 的 _tick_if_due 里。
     """
 
-    def __init__(self, image_dir, learning_trips=2):
+    def __init__(self, image_dir, total=2):
         self.image_dir = Path(image_dir)
-        self.trip = Trip(learning_trips)
+        self.trip = Trip(total)
         self._cap = None
 
     def prepare(self):
@@ -108,6 +109,7 @@ class Recorder:
         return True
 
     def close(self):
+        "防止上一个任务还占着相机"
         self.trip.active = False
         if self._cap is not None:
             self._cap.release()
@@ -263,6 +265,25 @@ def _max_score(image_features, memory_features, memory_image_indices):
     return max(image_scores)
 
 
+def _resolve_images(image_dir, images):
+    """把"清单"或"目录"统一成一份存在且排好序的图片路径列表。
+
+    images 为 None 时扫目录（生产学习的老路子）；
+    给了清单就只认清单里的文件，相对路径按 image_dir 解析。
+    """
+    if images is None:
+        return _find_images(image_dir)
+
+    base = Path(image_dir)
+    resolved = sorted(
+        Path(name) if Path(name).is_absolute() else base / name for name in images
+    )
+    missing = [str(path) for path in resolved if not path.is_file()]
+    if missing:
+        raise RuntimeError(f"清单里有 {len(missing)} 张图找不到: {missing[:3]}")
+    return resolved
+
+
 def build_bank(
     image_dir,
     bank,
@@ -270,35 +291,45 @@ def build_bank(
     coreset_ratio=0.10,
     random_seed=20260727,
     threshold_scale=1.10,
+    images=None,
+    progress=None,
 ):
-    """把采好的正常样本帧建成 PatchCore 正常库（含异常阈值）。
+    """把挑好的正常样本建成 PatchCore 正常库（含异常阈值）。
 
-    撞上飞絮/反光亮斑的帧先剔掉，剩下的才参与建库。
+    image_dir: 图片所在目录（生产是 data/normal）。
+    images:    可选的文件清单，只建这些图；None 表示目录里的全都用。
+               人工筛选过的批次走这条（体检台产出的 kept.json）。
+    progress:  可选回调 progress(done, total, note)，给网页显示进度用。
+
+    两个顺序上的讲究：
+    1. 亮斑先判再缩放——has_bright_spot 的阈值按 1920 宽标定，在原图上判才准；
+    2. 缩放交给 prep_frame，所以目录里放原图或缩好的图都能建库，换输入尺寸
+       不用重采、重导。
+
+    返回一份统计（images / skipped / patches / memory / threshold / bank）。
     """
-    image_paths = _find_images(image_dir)
+    image_paths = _resolve_images(image_dir, images)
     if len(image_paths) < 2:
         raise RuntimeError(f"正常样本图片少于 2 张: {image_dir}")
 
-    # 先剔掉撞上飞絮/反光亮斑的帧。
-    clean_images = []
-    for image_path in image_paths:
-        image = _read_image(image_path)
-        if has_bright_spot(image):
-            logger.warning("画面里有亮斑，这张正常样本不参与建库: %s", image_path)
-            continue
-        clean_images.append((image_path, image))
-
-    if len(clean_images) < 2:
-        raise RuntimeError(f"剔除亮斑帧后正常样本不足 2 张: {image_dir}")
-
     image_features = []
     all_image_indices = []
+    skipped = 0
 
+    # 一张一张读、判亮斑、缩放、提特征，读完就丢——原图 400 张不驻留内存。
     extractor = BpuFeatureExtractor(model_path=model_path)
     extractor.start()
     try:
-        for image_path, image in clean_images:
-            layer2, layer3 = extractor.extract(image)
+        for order, image_path in enumerate(image_paths, start=1):
+            image = _read_image(image_path)
+            if has_bright_spot(image):
+                skipped += 1
+                logger.warning("画面里有亮斑，这张正常样本不参与建库: %s", image_path)
+                if progress is not None:
+                    progress(order, len(image_paths), f"跳过亮斑帧 {image_path.name}")
+                continue
+
+            layer2, layer3 = extractor.extract(prep_frame(image))
             patches = fuse(layer2, layer3)
             image_index = len(image_features)
             image_features.append(patches)
@@ -309,8 +340,13 @@ def build_bank(
                 len(patches),
                 PATCH_COUNT,
             )
+            if progress is not None:
+                progress(order, len(image_paths), f"已提特征 {order}/{len(image_paths)}")
     finally:
         extractor.close()
+
+    if len(image_features) < 2:
+        raise RuntimeError(f"剔除亮斑帧后正常样本不足 2 张: {image_dir}")
 
     # image_features 里的所有特征沿第一维拼接 (N*920, 384)
     all_features = np.concatenate(image_features)
@@ -324,6 +360,8 @@ def build_bank(
     memory_image_indices = all_image_indices[selected]
 
     # 校准异常阈值：正常 patch 到其他正常 patch 的最大最近邻距离 × 系数
+    if progress is not None:
+        progress(len(image_paths), len(image_paths), "校准阈值（这一步最慢）")
     threshold = _max_score(image_features, memory_features, memory_image_indices)
     threshold *= threshold_scale
 
@@ -339,10 +377,17 @@ def build_bank(
 
     logger.info(
         "建库完成: images=%d (剔除 %d 张亮斑帧) patches=%d memory=%d threshold=%.6f",
-        len(clean_images),
-        len(image_paths) - len(clean_images),
+        len(image_features),
+        skipped,
         len(all_features),
         len(memory_features),
         threshold,
     )
-    return bank
+    return {
+        "bank": str(bank),
+        "images": len(image_features),
+        "skipped": skipped,
+        "patches": len(all_features),
+        "memory": len(memory_features),
+        "threshold": float(threshold),
+    }

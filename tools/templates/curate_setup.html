@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>正常样本 · 选视频</title>
+<style>
+  :root {
+    --ink: #1B2124;
+    --muted: #6C736E;
+    --paper: #FFFFFF;
+    --panel: #F5F6F4;
+    --line: #DCE0D9;
+    --indigo: #2F4A5A;
+    --indigo-soft: #E8EEF1;
+    --ochre: #A96F26;
+    --red: #9E362B;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "PingFang SC", "Noto Sans SC", sans-serif;
+    font-size: 13px;
+    line-height: 1.6;
+    font-feature-settings: "tnum";
+  }
+
+  header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 24px;
+    padding: 18px 24px 14px;
+    border-bottom: 1px solid var(--line);
+    flex-wrap: wrap;
+  }
+
+  h1 { font-size: 15px; font-weight: 500; margin: 0; }
+  .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .meta code { font-size: 11px; color: var(--ink); }
+
+  .bank { text-align: right; font-size: 12px; color: var(--muted); }
+  .bank b { color: var(--ink); font-weight: 500; }
+
+  button {
+    font: inherit;
+    font-size: 12px;
+    color: var(--ink);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    padding: 5px 12px;
+    cursor: pointer;
+  }
+
+  button:hover { border-color: var(--muted); }
+  button:disabled { color: var(--muted); border-color: var(--line); cursor: not-allowed; }
+  button:focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
+
+  button.primary {
+    background: var(--indigo);
+    border-color: var(--indigo);
+    color: #fff;
+  }
+  button.primary:disabled { background: var(--line); border-color: var(--line); color: var(--muted); }
+
+  main { display: flex; align-items: flex-start; }
+
+  .videos { flex: 1; min-width: 0; padding: 16px 24px 40px; }
+
+  .videos h2, .batches h2 {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+    margin: 0 0 10px;
+  }
+
+  .video {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    width: 100%;
+    text-align: left;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    padding: 9px 12px;
+    margin-bottom: 6px;
+    background: var(--paper);
+  }
+
+  .video[aria-selected="true"] {
+    border-color: var(--indigo);
+    background: var(--indigo-soft);
+  }
+
+  .video .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .video .size, .video .time { color: var(--muted); font-size: 11px; flex-shrink: 0; }
+
+  aside {
+    width: clamp(300px, 32vw, 420px);
+    flex-shrink: 0;
+    border-left: 1px solid var(--line);
+    padding: 16px 20px 32px;
+    position: sticky;
+    top: 0;
+  }
+
+  .field { margin-bottom: 14px; }
+  .field label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+
+  select, input[type="number"] {
+    font: inherit;
+    font-size: 12px;
+    color: var(--ink);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    padding: 5px 8px;
+    width: 100%;
+  }
+
+  .hint { color: var(--muted); font-size: 11px; margin: -6px 0 14px; }
+  .actions { display: flex; gap: 8px; align-items: center; }
+
+  .progress { margin-top: 16px; }
+  .progress[hidden] { display: none; }
+  .bar { height: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--indigo); transition: width .2s linear; }
+  .progress .line { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 6px; gap: 12px; }
+
+  .error { color: var(--red); font-size: 12px; margin-top: 12px; }
+  .error[hidden] { display: none; }
+
+  .batches { padding: 0 24px 40px; }
+
+  .batch {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    border-bottom: 1px solid var(--line);
+    padding: 8px 0;
+    font-size: 12px;
+  }
+
+  .batch a { color: var(--indigo); text-decoration: none; font-weight: 500; }
+  .batch a:hover { text-decoration: underline; }
+  .batch .grow { flex: 1; min-width: 0; }
+  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 2px; padding: 0 5px; }
+  .tag.built { color: var(--indigo); border-color: var(--indigo); }
+  .empty { color: var(--muted); font-size: 12px; }
+
+  @media (max-width: 780px) {
+    main { flex-direction: column; }
+    aside { position: static; width: 100%; border-left: 0; border-top: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>正常样本 · 第一步：选视频抽帧</h1>
+    <div class="meta">视频目录 <code id="video-dir">—</code>　·　抽帧后会进到挑图页面</div>
+  </div>
+  <div class="bank" id="bank">bank：—</div>
+</header>
+
+<main>
+  <section class="videos">
+    <h2>可用视频</h2>
+    <div id="video-list"><p class="empty">加载中…</p></div>
+  </section>
+
+  <aside>
+    <div class="field">
+      <label for="interval">抽帧间隔</label>
+      <select id="interval">
+        <option value="0.25">0.25 秒（密，样本多）</option>
+        <option value="0.5" selected>0.5 秒（与生产学习一致）</option>
+        <option value="1">1.0 秒（疏，样本少）</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="diff">去重阈值</label>
+      <input id="diff" type="number" step="0.1" min="0" value="1.0">
+    </div>
+    <p class="hint">相邻两帧的灰度指纹平均差小于该值就跳过。车停着、慢速时的重复帧靠它剔掉。填 0 关闭去重。</p>
+
+    <div class="field">
+      <label for="limit">最多保留帧数</label>
+      <input id="limit" type="number" step="50" min="0" value="0">
+    </div>
+    <p class="hint">0 表示不限。长视频建议先设 400 试一遍。</p>
+
+    <div class="actions">
+      <button class="primary" id="start" disabled>开始抽帧</button>
+      <button id="stop" hidden>停止</button>
+    </div>
+
+    <div class="progress" id="progress" hidden>
+      <div class="bar"><i id="bar"></i></div>
+      <div class="line">
+        <span id="note">准备中</span>
+        <span id="percent">0%</span>
+      </div>
+    </div>
+
+    <p class="error" id="error" hidden></p>
+  </aside>
+</main>
+
+<section class="batches">
+  <h2>已有批次</h2>
+  <div id="batch-list"><p class="empty">加载中…</p></div>
+</section>
+
+<script>
+  var state = { videos: [], selected: null, running: false, poll: null };
+
+  var startButton = document.getElementById('start');
+  var stopButton = document.getElementById('stop');
+  var progressBox = document.getElementById('progress');
+  var bar = document.getElementById('bar');
+
+  function fmtMb(mb) { return mb >= 1024 ? (mb / 1024).toFixed(2) + ' GB' : mb.toFixed(1) + ' MB'; }
+
+  function renderVideos() {
+    var box = document.getElementById('video-list');
+    box.innerHTML = '';
+    if (!state.videos.length) {
+      box.innerHTML = '<p class="empty">这个目录里没有视频文件。</p>';
+      return;
+    }
+    state.videos.forEach(function (video) {
+      var button = document.createElement('button');
+      button.className = 'video';
+      button.setAttribute('aria-selected', String(state.selected === video.name));
+      button.innerHTML = '<span class="name">' + video.name + '</span>' +
+        '<span class="size">' + fmtMb(video.size_mb) + '</span>' +
+        '<span class="time">' + video.mtime + '</span>';
+      button.addEventListener('click', function () {
+        if (state.running) return;
+        state.selected = video.name;
+        startButton.disabled = false;
+        renderVideos();
+      });
+      box.appendChild(button);
+    });
+  }
+
+  function renderBatches(batches) {
+    var box = document.getElementById('batch-list');
+    box.innerHTML = '';
+    if (!batches.length) {
+      box.innerHTML = '<p class="empty">还没有批次，先抽一次帧。</p>';
+      return;
+    }
+    batches.forEach(function (item) {
+      var row = document.createElement('div');
+      row.className = 'batch';
+      var link = document.createElement('a');
+      link.href = '/curate?batch=' + encodeURIComponent(item.batch);
+      link.textContent = item.batch;
+      row.appendChild(link);
+      var grow = document.createElement('span');
+      grow.className = 'grow';
+      grow.textContent = item.frames + ' 帧 · ' + (item.video || '—') + ' · ' + item.created;
+      row.appendChild(grow);
+      if (item.dropped) {
+        var tag = document.createElement('span');
+        tag.className = 'tag';
+        tag.textContent = '剔除 ' + item.dropped;
+        row.appendChild(tag);
+      }
+      if (item.built) {
+        var built = document.createElement('span');
+        built.className = 'tag built';
+        built.textContent = '已建库';
+        row.appendChild(built);
+      }
+      box.appendChild(row);
+    });
+  }
+
+  function setProgress(job) {
+    var total = job.total || 0;
+    var done = job.done || 0;
+    var percent = total ? Math.min(100, Math.round(done / total * 100)) : 0;
+    bar.style.width = percent + '%';
+    document.getElementById('percent').textContent = percent + '%';
+    document.getElementById('note').textContent = job.note || (job.stage === 'running' ? '运行中' : '');
+  }
+
+  function pollJob() {
+    fetch('/api/job').then(function (r) { return r.json(); }).then(function (job) {
+      if (job.kind !== 'extract') return;
+      if (!job.finished) {
+        progressBox.hidden = false;
+        setProgress(job);
+        return;
+      }
+      clearInterval(state.poll);
+      state.poll = null;
+      state.running = false;
+      stopButton.hidden = true;
+      startButton.disabled = !state.selected;
+      if (job.error) {
+        progressBox.hidden = true;
+        var error = document.getElementById('error');
+        error.hidden = false;
+        error.textContent = '抽帧失败：' + job.error;
+        return;
+      }
+      if (job.result && job.result.batch) {
+        location.href = '/curate?batch=' + encodeURIComponent(job.result.batch);
+      }
+    });
+  }
+
+  startButton.addEventListener('click', function () {
+    if (!state.selected || state.running) return;
+    var payload = {
+      video: state.selected,
+      interval: parseFloat(document.getElementById('interval').value),
+      diff: parseFloat(document.getElementById('diff').value || '1'),
+      limit: parseInt(document.getElementById('limit').value || '0', 10)
+    };
+    startButton.disabled = true;
+    document.getElementById('error').hidden = true;
+
+    fetch('/api/extract', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      if (!data.ok) {
+        startButton.disabled = false;
+        var error = document.getElementById('error');
+        error.hidden = false;
+        error.textContent = data.error || '启动失败';
+        return;
+      }
+      state.running = true;
+      progressBox.hidden = false;
+      stopButton.hidden = false;
+      setProgress({ done: 0, total: 0, note: '正在打开视频' });
+      state.poll = setInterval(pollJob, 700);
+    });
+  });
+
+  stopButton.addEventListener('click', function () {
+    fetch('/api/job/stop', { method: 'POST' });
+  });
+
+  fetch('/api/videos').then(function (r) { return r.json(); }).then(function (data) {
+    state.videos = data.videos || [];
+    document.getElementById('video-dir').textContent = data.dir || '—';
+    renderVideos();
+  });
+
+  fetch('/api/batches').then(function (r) { return r.json(); }).then(function (data) {
+    renderBatches(data.batches || []);
+  });
+
+  fetch('/api/bank').then(function (r) { return r.json(); }).then(function (bank) {
+    var box = document.getElementById('bank');
+    if (!bank.exists) {
+      box.innerHTML = 'bank：<b>尚无</b>';
+      return;
+    }
+    box.innerHTML = 'bank：<b>' + (bank.memory || '?') + '</b> 条 · 阈值 ' +
+      (bank.threshold !== undefined ? bank.threshold.toFixed(3) : '?') +
+      ' · ' + bank.mtime;
+  });
+
+  // 页面停在抽帧中途回来时，自动接上进度。
+  fetch('/api/job').then(function (r) { return r.json(); }).then(function (job) {
+    if (job.kind === 'extract' && !job.finished) {
+      state.running = true;
+      progressBox.hidden = false;
+      stopButton.hidden = false;
+      setProgress(job);
+      state.poll = setInterval(pollJob, 700);
+    }
+  });
+</script>
+
+</body>
+</html>
