@@ -305,7 +305,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 40;
+    z-index: 50;
     cursor: zoom-out;
   }
 
@@ -396,13 +396,14 @@
   .rhead b { font-weight: 500; }
   .rhead span { color: var(--muted); font-size: 12px; flex: 1; }
 
-  .rhead button {
+  .rhead button,
+  .rhead select {
     font-size: 12px;
     color: var(--ink);
     background: var(--paper);
     border: 1px solid var(--line);
     border-radius: 3px;
-    padding: 4px 12px;
+    padding: 4px 8px;
     cursor: pointer;
   }
 
@@ -539,6 +540,12 @@
     <div class="rhead">
       <b>drop 帧测分</b>
       <span id="rsummary"></span>
+      <select id="rsort">
+        <option value="score-desc">分数从高到低</option>
+        <option value="score-asc">分数从低到高</option>
+        <option value="missed-first">未报出优先</option>
+        <option value="hit-first">报出优先</option>
+      </select>
       <button id="results-close">关闭</button>
     </div>
     <div class="rlist" id="rlist"></div>
@@ -918,8 +925,30 @@
   document.getElementById('results').addEventListener('click', function (event) {
     if (event.target === this) closeResults();
   });
+  document.getElementById('rsort').addEventListener('change', renderResults);
 
   function openResults() {
+    if (!state.test) return;
+    renderResults();
+  }
+
+  function sortedRecords() {
+    var records = (state.test.records || []).slice();
+    var mode = document.getElementById('rsort').value;
+    var cmp = {
+      'score-desc': function (a, b) { return b.score - a.score; },
+      'score-asc': function (a, b) { return a.score - b.score; },
+      'missed-first': function (a, b) {
+        return (a.status === 'anomaly') - (b.status === 'anomaly') || b.score - a.score;
+      },
+      'hit-first': function (a, b) {
+        return (b.status === 'anomaly') - (a.status === 'anomaly') || b.score - a.score;
+      }
+    }[mode];
+    return cmp ? records.sort(cmp) : records;
+  }
+
+  function renderResults() {
     if (!state.test) return;
     var list = document.getElementById('rlist');
     list.innerHTML = '';
@@ -929,7 +958,7 @@
       's · 阈值 ' + (state.test.records && state.test.records.length
         ? state.test.records[0].threshold.toFixed(3) : '?') +
       ' · ' + state.test.tested_at;
-    (state.test.records || []).forEach(function (record) {
+    sortedRecords().forEach(function (record) {
       var card = document.createElement('div');
       card.className = 'rcard';
 
@@ -939,7 +968,13 @@
         : frameUrl('thumb', record.file);
       img.alt = record.file;
       img.addEventListener('click', function () {
-        window.open(img.src, '_blank');
+        zoomImg.src = img.src;
+        zoomImg.alt = record.file;
+        zoom.hidden = false;
+        var tag = document.getElementById('zoom-tag');
+        tag.textContent = record.file + ' · 分数 ' + record.score.toFixed(3) +
+          ' · 阈值 ' + record.threshold.toFixed(3) + ' · ' +
+          (record.status === 'anomaly' ? '报出' : '未报出');
       });
 
       var meta = document.createElement('div');
@@ -970,6 +1005,7 @@
 
   function closeResults() {
     document.getElementById('results').hidden = true;
+    closeZoom();
   }
 
   stage.addEventListener('click', openZoom);
@@ -982,8 +1018,8 @@
   document.addEventListener('keydown', function (event) {
     if (event.target.tagName === 'INPUT' || event.target.tagName === 'SELECT') return;
     if (event.key === 'Escape') {
-      if (!document.getElementById('results').hidden) { closeResults(); return; }
-      closeZoom();
+      if (!zoom.hidden) { closeZoom(); return; }
+      if (!document.getElementById('results').hidden) closeResults();
       return;
     }
     if (event.key === 'ArrowLeft') { event.preventDefault(); move(-1); }
