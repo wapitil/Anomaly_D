@@ -159,6 +159,22 @@ def _read_training_mask(image_path, mask_dir):
     return mask
 
 
+def has_bright_spot(image, mask, bright=185, max_pixels=1500):
+    """布面里出现孤立亮斑（飞絮、反光一闪而过）时返回 True。
+
+    亮区很小但确实存在 -> 脏帧，建库前剔掉；
+    亮区很大（毛边、过曝）-> 场景本身的样子，不算脏。
+    """
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    full_mask = cv2.resize(
+        mask,
+        (gray.shape[1], gray.shape[0]),
+        interpolation=cv2.INTER_NEAREST,
+    )
+    count = int(((gray > bright) & (full_mask > 0)).sum())
+    return 0 < count <= max_pixels
+
+
 def _calibrate_threshold(
     image_features,
     memory_features,
@@ -176,7 +192,7 @@ def _calibrate_threshold(
 
 def build_normal_bank(
     image_dir,
-    memory_bank_path,
+    bank,
     mask_dir=None,
     model_path=DEFAULT_MODEL_PATH,
     coreset_ratio=0.10,
@@ -192,6 +208,20 @@ def build_normal_bank(
         raise RuntimeError("缺少本轮学习得到的布面参考颜色")
 
     mask_dir = Path(mask_dir) if mask_dir else Path(image_dir) / "masks"
+
+    # 先剔掉撞上飞絮/反光亮斑的帧，剩下的才参与建库。
+    clean_images = []
+    for image_path in image_paths:
+        image = _read_training_image(image_path)
+        mask = _read_training_mask(image_path, mask_dir)
+        if has_bright_spot(image, mask):
+            logger.warning("画面里有亮斑，这张正常样本不参与建库: %s", image_path)
+            continue
+        clean_images.append((image_path, image, mask))
+
+    if len(clean_images) < 2:
+        raise RuntimeError(f"剔除亮斑帧后正常样本不足 2 张: {image_dir}")
+
     image_features = []
     all_image_indices = []
 
@@ -199,9 +229,7 @@ def build_normal_bank(
     extractor = BpuFeatureExtractor(model_path=model_path)
     extractor.start()
     try:
-        for image_path in image_paths:
-            image = _read_training_image(image_path)
-            mask = _read_training_mask(image_path, mask_dir)
+        for image_path, image, mask in clean_images:
             model_image, _ = make_output_pair(image, mask)
             valid_grid = make_valid_patch_grid(mask)
 
@@ -246,8 +274,8 @@ def build_normal_bank(
     )
 
     # 存放 memory bank
-    memory_bank_path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = memory_bank_path.with_name(memory_bank_path.name + ".tmp.npz")
+    bank.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = bank.with_name(bank.name + ".tmp.npz")
 
     # 压缩特征
     np.savez_compressed(
@@ -261,14 +289,15 @@ def build_normal_bank(
     )
 
     # 替换旧特征
-    temporary_path.replace(memory_bank_path)
-    logger.info("PatchCore normal bank 已保存: %s", memory_bank_path)
+    temporary_path.replace(bank)
+    logger.info("PatchCore normal bank 已保存: %s", bank)
 
     logger.info(
-        "PatchCore 建库完成: images=%d candidates=%d memory=%d threshold=%.6f",
-        len(image_paths),
+        "PatchCore 建库完成: images=%d (剔除 %d 张亮斑帧) candidates=%d memory=%d threshold=%.6f",
+        len(clean_images),
+        len(image_paths) - len(clean_images),
         len(all_features),
         len(memory_features),
         threshold,
     )
-    return memory_bank_path
+    return bank

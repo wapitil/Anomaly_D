@@ -6,6 +6,7 @@
 - tick()       每个 0.5s 周期执行一次 detect_once，异常时返回结果并暂停本趟；
 - close()      释放相机和 BPU 常驻进程。
 """
+
 import logging
 from pathlib import Path
 
@@ -29,8 +30,8 @@ class DetectionMode:
             return False
 
         detector = VisionDetector(
-            memory_bank_path=self.bank_path,
-            anomaly_pending_dir=self.data_dir / "anomaly" / "待确认",
+            bank=self.bank_path,
+            pending_dir=self.data_dir / "anomaly" / "待确认",
         )
         detector.load()
         detector.open()

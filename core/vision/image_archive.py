@@ -39,7 +39,7 @@ def save_anomaly_images(result, archive_dir, category):
     """把异常原图、320x180 图片和三联图按处理结果归档。"""
     source_path = Path(result["original_image_path"])
     result_source_path = Path(result["result_image_path"])
-    upload_source_path = Path(result["image_path"])
+    upload_source_path = Path(result["upload_image_path"])
     if not source_path.is_file():
         raise RuntimeError(f"待归档的异常原图不存在: {source_path}")
     if not result_source_path.is_file():

@@ -213,7 +213,9 @@ class NormalSampleRecorder:
             )
             return
 
-        image_path = self.image_dir / f"trip{trip_number:02d}_{frame_index:04d}_{mode}.png"
+        image_path = (
+            self.image_dir / f"trip{trip_number:02d}_{frame_index:04d}_{mode}.png"
+        )
         mask_path = self.mask_dir / image_path.name
         if not cv2.imwrite(str(image_path), image):
             raise RuntimeError(f"正常样本保存失败: {image_path}")

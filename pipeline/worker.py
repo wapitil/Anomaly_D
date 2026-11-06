@@ -65,6 +65,7 @@ class PipelineWorker(threading.Thread):
     # ---- 线程主体 ----
 
     def run(self):
+        # Thread.start() 内部会调用该对象的 run()
         logger.info("流水线工作线程已启动")
         while not self._shutdown:
             try:

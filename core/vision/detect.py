@@ -13,7 +13,6 @@ from core.vision.bpu import (
 )
 from core.vision.camera import open_camera
 from core.vision.fabric import (
-    DEFAULT_COLOR_THRESHOLD,
     DEFAULT_FABRIC_POINTS,
     find_fabric_mask,
     make_output_pair,
@@ -28,29 +27,87 @@ from core.vision.patchcore import (
 )
 
 logger = logging.getLogger(__name__)
-DEFECT_NAME = "布面异常"
+
+
+def _anomaly_box(valid_grid, patch_distances):
+    """把 patch 分数还原成异常图，框出最可疑区域。
+
+    返回 (模型坐标框, 归一化分数图, 有效像素图)；框已含 4px 外扩边距。
+    """
+    score_grid = np.full((PATCH_ROWS, PATCH_COLUMNS), np.nan, dtype=np.float32)
+    score_grid[valid_grid] = patch_distances
+
+    anomaly_map = cv2.resize(
+        np.nan_to_num(score_grid, nan=0.0),
+        (IMAGE_WIDTH, IMAGE_HEIGHT),
+        interpolation=cv2.INTER_LINEAR,
+    )
+    anomaly_map = cv2.GaussianBlur(anomaly_map, (0, 0), sigmaX=4, sigmaY=4)
+
+    valid_pixels = cv2.resize(
+        valid_grid.astype(np.uint8),
+        (IMAGE_WIDTH, IMAGE_HEIGHT),
+        interpolation=cv2.INTER_NEAREST,
+    ).astype(bool)
+    anomaly_map[~valid_pixels] = np.nan
+
+    map_scores = anomaly_map[valid_pixels]
+    low = float(np.percentile(map_scores, 5))
+    high = max(float(np.percentile(map_scores, 99)), low + 1e-6)
+    normalized_scores = np.clip((anomaly_map - low) / (high - low), 0.0, 1.0)
+
+    red_mask = np.zeros(anomaly_map.shape, dtype=np.uint8)
+    red_mask[np.isfinite(anomaly_map) & (normalized_scores >= 0.75)] = 255
+    kernel = np.ones((5, 5), dtype=np.uint8)
+    red_mask = cv2.morphologyEx(red_mask, cv2.MORPH_CLOSE, kernel)
+
+    contours, _ = cv2.findContours(
+        red_mask,
+        cv2.RETR_EXTERNAL,
+        cv2.CHAIN_APPROX_SIMPLE,
+    )
+    contours = [contour for contour in contours if cv2.contourArea(contour) >= 12]
+
+    # 优先使用连通区域框选；没有明显区域时退回到最高分 patch。
+    if contours:
+        main_contour = max(contours, key=cv2.contourArea)
+        x, y, width, height = cv2.boundingRect(main_contour)
+        left, top = x, y
+        right, bottom = x + width - 1, y + height - 1
+    else:
+        row, column = np.unravel_index(np.nanargmax(score_grid), score_grid.shape)
+        left = round(column * IMAGE_WIDTH / PATCH_COLUMNS)
+        top = round(row * IMAGE_HEIGHT / PATCH_ROWS)
+        right = round((column + 1) * IMAGE_WIDTH / PATCH_COLUMNS) - 1
+        bottom = round((row + 1) * IMAGE_HEIGHT / PATCH_ROWS) - 1
+
+    left = max(0, left - 4)
+    top = max(0, top - 4)
+    right = min(IMAGE_WIDTH - 1, right + 4)
+    bottom = min(IMAGE_HEIGHT - 1, bottom + 4)
+    return (left, top, right, bottom), normalized_scores, valid_pixels
 
 
 class VisionDetector:
     def __init__(
         self,
-        memory_bank_path,
-        anomaly_pending_dir,
+        bank,
+        pending_dir,
         model_path=DEFAULT_MODEL_PATH,
         fabric_points=DEFAULT_FABRIC_POINTS,
-        color_threshold=DEFAULT_COLOR_THRESHOLD,
         safety_margin=0,
-        minimum_fabric_ratio=0.80,
+        minimum_model_ratio=0.80,
         minimum_valid_patches=40,
     ):
         self.model_path = Path(model_path)
-        self.memory_bank_path = Path(memory_bank_path)
-        self.anomaly_pending_dir = Path(anomaly_pending_dir)
+        self.bank = Path(bank)
+        self.pending_dir = Path(pending_dir)
         self.fabric_points = tuple(fabric_points)
-        self.color_threshold = color_threshold
+        # 阈值和布面参考色都以 normal bank 为唯一来源，load() 之前保持未加载。
+        self.color_threshold = None
         self.fabric_colors = None
         self.safety_margin = safety_margin
-        self.minimum_fabric_ratio = minimum_fabric_ratio
+        self.minimum_model_ratio = minimum_model_ratio
         self.minimum_valid_patches = minimum_valid_patches
         self.normal_index = None
         self.threshold = None
@@ -58,12 +115,10 @@ class VisionDetector:
         self.cap = None
 
     def load(self):
-        # 启动检测前先确认 normal bank 是当前版本生成的，避免用错模型继续检测。
-        if not self.memory_bank_path.is_file():
-            raise RuntimeError(
-                f"没有找到 PatchCore normal bank: {self.memory_bank_path}"
-            )
-        with np.load(self.memory_bank_path) as saved:
+        # bank 文件不存在直接报错；缺字段由 np.load 抛 KeyError 兜底。
+        if not self.bank.is_file():
+            raise RuntimeError(f"没有找到 PatchCore normal bank: {self.bank}")
+        with np.load(self.bank) as saved:
             # normal bank 的阈值和布面颜色会随学习结果一起保存。
             normal_features = saved["normal_features"].astype(np.float32)
             self.threshold = float(saved["threshold"])
@@ -79,7 +134,7 @@ class VisionDetector:
         logger.info(
             "PatchCore detector loaded: bank=%s memory=%d threshold=%.6f "
             "color_threshold=%.2f",
-            self.memory_bank_path,
+            self.bank,
             len(normal_features),
             self.threshold,
             self.color_threshold,
@@ -93,18 +148,22 @@ class VisionDetector:
             self.cap.read()
 
     def detect_once(self):
-        # 一次检测只读取一帧：先判断布面，再提取特征，最后给出整图分数。
+        # 一次检测只读取一帧，检测本体在 detect_frame。
         if self.cap is None:
             raise RuntimeError("摄像头还没有打开")
-        if self.extractor is None or self.normal_index is None:
-            raise RuntimeError("PatchCore detector 还没有加载")
-
         ok, frame_bgr = self.cap.read()
         if not ok or frame_bgr is None:
             raise RuntimeError("摄像头读取画面失败")
+        return self.detect_frame(frame_bgr)
 
-        # 每帧重新判断布面
-        small, fabric_mask, mode, fabric_ratio, _ = find_fabric_mask(
+    def detect_frame(self, frame_bgr):
+        # 对给定的一帧做完整检测：先判断布面，再提取特征，最后给出整图分数。
+        # 生产走 detect_once（摄像头取帧）；测试脚本用视频/图片帧直接调这里。
+        if self.extractor is None or self.normal_index is None:
+            raise RuntimeError("PatchCore detector 还没有加载")
+
+        # 每帧重新判断布面：返回 (缩小整图, 布面掩码, 判定方式, 颜色占比, 边界占比)。
+        frame_small, fabric_mask, fabric_mode, color_ratio, _ = find_fabric_mask(
             frame_bgr,
             self.fabric_points,
             self.color_threshold,
@@ -113,33 +172,40 @@ class VisionDetector:
         )
 
         # 模型只看布面区域及有限上下文，保存和上报仍使用摄像头完整原图。
-        model_image, model_mask = make_output_pair(small, fabric_mask)
+        model_image, model_mask = make_output_pair(frame_small, fabric_mask)
 
         # 只在有效布面 patch 足够多时进入 PatchCore，避免背景影响分数。
         valid_grid = make_valid_patch_grid(model_mask)
         valid_count = int(valid_grid.sum())
-        final_fabric_ratio = cv2.countNonZero(model_mask) / model_mask.size
+        model_ratio = cv2.countNonZero(model_mask) / model_mask.size
         if (
-            final_fabric_ratio < self.minimum_fabric_ratio
+            model_ratio < self.minimum_model_ratio
             or valid_count < self.minimum_valid_patches
         ):
-            # 布面太少属于测试数据，不进入模型判断；main.py 会按需保存现场图。
+            # 布面太少属于测试数据，不进入模型判断。
             logger.info(
-                "当前画面布面太少，跳过: mode=%s color_fabric=%.1f%% "
-                "final_fabric=%.1f%% valid_patches=%d/%d",
-                mode,
-                fabric_ratio * 100,
-                final_fabric_ratio * 100,
+                "当前画面布面太少，跳过: mode=%s color=%.1f%% "
+                "model=%.1f%% valid_patches=%d/%d",
+                fabric_mode,
+                color_ratio * 100,
+                model_ratio * 100,
                 valid_count,
                 PATCH_COUNT,
             )
             return {
                 "status": "skipped",
-                "fabric_mode": mode,
-                "final_fabric_ratio": final_fabric_ratio,
+                "fabric_mode": fabric_mode,
+                "score": None,
+                "threshold": None,
+                "model_ratio": model_ratio,
                 "valid_patch_count": valid_count,
-                "small_image": small,
+                "small_image": frame_small,
                 "fabric_mask": model_mask,
+                "anomaly_box": None,
+                "detected_at": datetime.now(),
+                "original_image_path": "",
+                "result_image_path": "",
+                "upload_image_path": "",
             }
 
         # 从有效布面提取两层特征，并与 normal bank 比较。
@@ -150,90 +216,61 @@ class VisionDetector:
         valid_patches = patches[valid_grid.reshape(-1)]
 
         # 每个 patch 取到正常库的最小距离，整张图用最大距离作为异常分数。
-        distances, _ = self.normal_index.search(valid_patches)
-        score = float(distances.max())
+        patch_distances, _ = self.normal_index.search(valid_patches)
+        score = float(patch_distances.max())
 
         # 分数超过学习得到的阈值才算异常，并生成后续上报和归档需要的图片。
-        is_anomaly = score > self.threshold
-        image_path = ""
-        original_image_path = ""
-        result_image_path = ""
-
-        if is_anomaly:
-            original_path, result_path, yolo_path = self._save_detection_images(
+        if score > self.threshold:
+            captured_at = datetime.now()
+            original_path, result_path, upload_path, box = self._save_detection_images(
                 frame_bgr,
                 valid_grid,
-                distances,
+                patch_distances,
+                captured_at,
             )
-            image_path = str(yolo_path)
-            original_image_path = str(original_path)
-            result_image_path = str(result_path)
+            return {
+                "status": "anomaly",
+                "fabric_mode": fabric_mode,
+                "score": score,
+                "threshold": self.threshold,
+                "model_ratio": model_ratio,
+                "valid_patch_count": valid_count,
+                "small_image": None,
+                "fabric_mask": None,
+                "anomaly_box": list(box),
+                "detected_at": captured_at,
+                "original_image_path": str(original_path),
+                "result_image_path": str(result_path),
+                "upload_image_path": str(upload_path),
+            }
 
         return {
-            "status": "anomaly" if is_anomaly else "normal",
+            "status": "normal",
+            "fabric_mode": fabric_mode,
             "score": score,
             "threshold": self.threshold,
+            "model_ratio": model_ratio,
             "valid_patch_count": valid_count,
-            "final_fabric_ratio": final_fabric_ratio,
-            "image_path": image_path,
-            "original_image_path": original_image_path,
-            "result_image_path": result_image_path,
+            "small_image": None,
+            "fabric_mask": None,
+            "anomaly_box": None,
+            "detected_at": None,
+            "original_image_path": "",
+            "result_image_path": "",
+            "upload_image_path": "",
         }
 
-    def _save_detection_images(self, original_image, valid_grid, valid_scores):
-        # 把 patch 分数还原成热力图，并在原图上标出最可疑区域。
-        score_grid = np.full((PATCH_ROWS, PATCH_COLUMNS), np.nan, dtype=np.float32)
-        score_grid[valid_grid] = valid_scores
+    def _save_detection_images(
+        self, original_image, valid_grid, patch_distances, captured_at
+    ):
+        # 定位最可疑区域，并拿到热力图数据。
+        (
+            (left, top, right, bottom),
+            normalized_scores,
+            valid_pixels,
+        ) = _anomaly_box(valid_grid, patch_distances)
 
-        anomaly_map = cv2.resize(
-            np.nan_to_num(score_grid, nan=0.0),
-            (IMAGE_WIDTH, IMAGE_HEIGHT),
-            interpolation=cv2.INTER_LINEAR,
-        )
-        anomaly_map = cv2.GaussianBlur(anomaly_map, (0, 0), sigmaX=4, sigmaY=4)
-
-        valid_pixels = cv2.resize(
-            valid_grid.astype(np.uint8),
-            (IMAGE_WIDTH, IMAGE_HEIGHT),
-            interpolation=cv2.INTER_NEAREST,
-        ).astype(bool)
-        anomaly_map[~valid_pixels] = np.nan
-
-        visible_scores = anomaly_map[valid_pixels]
-        low = float(np.percentile(visible_scores, 5))
-        high = max(float(np.percentile(visible_scores, 99)), low + 1e-6)
-        visible = np.clip((anomaly_map - low) / (high - low), 0.0, 1.0)
-
-        red_mask = np.zeros(anomaly_map.shape, dtype=np.uint8)
-        red_mask[np.isfinite(anomaly_map) & (visible >= 0.75)] = 255
-        kernel = np.ones((5, 5), dtype=np.uint8)
-        red_mask = cv2.morphologyEx(red_mask, cv2.MORPH_CLOSE, kernel)
-
-        contours, _ = cv2.findContours(
-            red_mask,
-            cv2.RETR_EXTERNAL,
-            cv2.CHAIN_APPROX_SIMPLE,
-        )
-        contours = [contour for contour in contours if cv2.contourArea(contour) >= 12]
-
-        # 优先使用连通区域框选；没有明显区域时退回到最高分 patch。
-        if contours:
-            main_contour = max(contours, key=cv2.contourArea)
-            x, y, width, height = cv2.boundingRect(main_contour)
-            left, top = x, y
-            right, bottom = x + width - 1, y + height - 1
-        else:
-            row, column = np.unravel_index(np.nanargmax(score_grid), score_grid.shape)
-            left = round(column * IMAGE_WIDTH / PATCH_COLUMNS)
-            top = round(row * IMAGE_HEIGHT / PATCH_ROWS)
-            right = round((column + 1) * IMAGE_WIDTH / PATCH_COLUMNS) - 1
-            bottom = round((row + 1) * IMAGE_HEIGHT / PATCH_ROWS) - 1
-
-        left = max(0, left - 4)
-        top = max(0, top - 4)
-        right = min(IMAGE_WIDTH - 1, right + 4)
-        bottom = min(IMAGE_HEIGHT - 1, bottom + 4)
-
+        # 框选坐标从模型的 320x180 坐标系换回摄像头原图尺寸。
         image_height, image_width = original_image.shape[:2]
         scale_x = image_width / IMAGE_WIDTH
         scale_y = image_height / IMAGE_HEIGHT
@@ -243,10 +280,10 @@ class VisionDetector:
         bottom = round((bottom + 1) * scale_y) - 1
 
         # 框选坐标从模型的 320x180 坐标系换回摄像头原图尺寸。
-        result = original_image.copy()
+        boxed = original_image.copy()
         line_width = max(2, round(2 * scale_x))
         cv2.rectangle(
-            result,
+            boxed,
             (left, top),
             (right, bottom),
             (35, 65, 245),
@@ -254,29 +291,29 @@ class VisionDetector:
             cv2.LINE_AA,
         )
 
-        heatmap_colors = cv2.applyColorMap(
-            (np.nan_to_num(visible, nan=0.0) * 255).astype(np.uint8),
+        heatmap_bgr = cv2.applyColorMap(
+            (np.nan_to_num(normalized_scores, nan=0.0) * 255).astype(np.uint8),
             cv2.COLORMAP_JET,
         )
-        heatmap_colors = cv2.resize(
-            heatmap_colors,
+        heatmap_bgr = cv2.resize(
+            heatmap_bgr,
             (image_width, image_height),
             interpolation=cv2.INTER_LINEAR,
         )
-        heatmap_valid = cv2.resize(
+        valid_full = cv2.resize(
             valid_pixels.astype(np.uint8),
             (image_width, image_height),
             interpolation=cv2.INTER_NEAREST,
         ).astype(bool)
-        heatmap_result = original_image.copy()
+        heatmap_overlay = original_image.copy()
         blended = cv2.addWeighted(
             original_image,
             0.55,
-            heatmap_colors,
+            heatmap_bgr,
             0.45,
             0,
         )
-        heatmap_result[heatmap_valid] = blended[heatmap_valid]
+        heatmap_overlay[valid_full] = blended[valid_full]
 
         # 三联图给现场人员查看，YOLO 图单独压缩后用于接口上报。
         panel_width = min(640, image_width)
@@ -284,8 +321,8 @@ class VisionDetector:
         panels = []
         for title, panel in (
             ("ORIGINAL", original_image),
-            ("HEATMAP", heatmap_result),
-            ("YOLO", result),
+            ("HEATMAP", heatmap_overlay),
+            ("YOLO", boxed),
         ):
             panel = cv2.resize(
                 panel,
@@ -322,18 +359,17 @@ class VisionDetector:
         comparison = cv2.hconcat(panels)
 
         # 异常先保存到待确认目录，收到停机或复机命令后再分类归档。
-        now = datetime.now()
-        pending_dir = self.anomaly_pending_dir / now.strftime("%Y-%m-%d")
-        pending_dir.mkdir(parents=True, exist_ok=True)
-        timestamp = now.strftime("%Y%m%d_%H%M%S_%f")
-        original_path = pending_dir / f"detection_{timestamp}_original.jpg"
-        result_path = pending_dir / f"detection_{timestamp}_result.jpg"
-        yolo_path = pending_dir / f"detection_{timestamp}_yolo.jpg"
+        pending_date_dir = self.pending_dir / captured_at.strftime("%Y-%m-%d")
+        pending_date_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = captured_at.strftime("%Y%m%d_%H%M%S_%f")
+        original_path = pending_date_dir / f"detection_{timestamp}_original.jpg"
+        result_path = pending_date_dir / f"detection_{timestamp}_result.jpg"
+        upload_path = pending_date_dir / f"detection_{timestamp}_yolo.jpg"
 
         upload_width = min(960, image_width)
         upload_height = round(image_height * upload_width / image_width)
-        upload_yolo = cv2.resize(
-            result,
+        upload_image = cv2.resize(
+            boxed,
             (upload_width, upload_height),
             interpolation=cv2.INTER_AREA,
         )
@@ -344,18 +380,18 @@ class VisionDetector:
         if not cv2.imwrite(str(result_path), comparison):
             raise RuntimeError(f"异常三联图保存失败: {result_path}")
         if not cv2.imwrite(
-            str(yolo_path),
-            upload_yolo,
+            str(upload_path),
+            upload_image,
             [cv2.IMWRITE_JPEG_QUALITY, 75],
         ):
-            raise RuntimeError(f"异常 YOLO 上传图保存失败: {yolo_path}")
+            raise RuntimeError(f"异常 YOLO 上传图保存失败: {upload_path}")
         logger.info(
-            "异常图片已保存: original=%s result=%s upload_yolo=%s",
+            "异常图片已保存: original=%s result=%s upload=%s",
             original_path,
             result_path,
-            yolo_path,
+            upload_path,
         )
-        return original_path, result_path, yolo_path
+        return original_path, result_path, upload_path, (left, top, right, bottom)
 
     def close(self):
         # 停机或切换学习时释放摄像头和 BPU 常驻进程。
@@ -371,8 +407,8 @@ def main():
     # 手动单帧检测冒烟入口：模型和数据都在仓库根
     repo_root = Path(__file__).resolve().parents[2]
     detector = VisionDetector(
-        memory_bank_path=repo_root / "models" / "current_memory_bank.npz",
-        anomaly_pending_dir=repo_root / "data" / "anomaly" / "待确认",
+        bank=repo_root / "models" / "current_memory_bank.npz",
+        pending_dir=repo_root / "data" / "anomaly" / "待确认",
     )
     detector.load()
     detector.open()

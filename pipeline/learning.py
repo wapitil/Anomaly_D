@@ -16,9 +16,9 @@ from core.vision.train import NormalSampleRecorder
 logger = logging.getLogger(__name__)
 
 
-def archive_current_bank(memory_bank_path):
+def archive_current_bank(bank):
     """把当前 normal bank 改名归档，为重建腾出位置。"""
-    path = Path(memory_bank_path)
+    path = Path(bank)
     if not path.exists():
         return
     previous = path.with_name("previous_memory_bank.npz")
