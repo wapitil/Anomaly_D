@@ -360,6 +360,12 @@
   fetch('/api/videos').then(function (r) { return r.json(); }).then(function (data) {
     state.videos = data.videos || [];
     document.getElementById('video-dir').textContent = data.dir || '—';
+    if (data.exists === false) {
+      document.getElementById('video-list').innerHTML =
+        '<p class="empty">视频目录不存在：<code>' + (data.dir || '') + '</code><br>' +
+        '启动时加 --video-dir 指定，例如 <code>python3 tools/curate_app.py --video-dir /media/usb/rec</code></p>';
+      return;
+    }
     renderVideos();
   });
 

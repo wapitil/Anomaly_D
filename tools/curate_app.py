@@ -1,8 +1,11 @@
 """正常样本一条龙：选视频 → 抽帧 → 挑图 → 建 normal bank（板端网页工具）。
 
 跑法:
-    python3 tools/curate_app.py --video-dir video
+    python3 tools/curate_app.py
     python3 tools/curate_app.py --video-dir /media/usb/rec --port 8010
+
+--video-dir 不给时默认用仓库根的 video/（tools/app.py 录制就落在这里）。
+目录不存在也不影响启动，页面上会提示当前找的是哪个路径。
 
 浏览器打开 http://<板子IP>:8010/ ，三个页面一步接一步：
     1. 选视频、定抽帧间隔 → 后台抽原图 + 去重 + 算指标
@@ -394,7 +397,7 @@ def page_curate():
 def api_videos():
     directory = Path(VIDEO_DIR)
     if not directory.is_dir():
-        return jsonify({"dir": str(directory), "videos": []})
+        return jsonify({"dir": str(directory), "exists": False, "videos": []})
     videos = []
     for path in sorted(directory.iterdir()):
         if path.suffix.lower() not in VIDEO_SUFFIX or not path.is_file():
@@ -409,7 +412,7 @@ def api_videos():
                 ),
             }
         )
-    return jsonify({"dir": str(directory), "videos": videos})
+    return jsonify({"dir": str(directory), "exists": True, "videos": videos})
 
 
 @app.get("/api/batches")
@@ -582,7 +585,9 @@ def main():
 
     parser = argparse.ArgumentParser(description="正常样本一条龙（抽帧 / 挑图 / 建库）")
     parser.add_argument(
-        "--video-dir", required=True, help="视频目录，页面上从这里选视频"
+        "--video-dir",
+        default=str(VIDEO_DIR),
+        help="视频目录，页面上从这里选视频（默认仓库根的 video/）",
     )
     parser.add_argument(
         "--batch-root", default=str(BATCH_ROOT), help="批次输出根目录"
@@ -595,9 +600,11 @@ def main():
 
     VIDEO_DIR = Path(args.video_dir).expanduser().resolve()
     BATCH_ROOT = Path(args.batch_root).expanduser().resolve()
-    if not VIDEO_DIR.is_dir():
-        raise SystemExit(f"视频目录不存在: {VIDEO_DIR}")
     BATCH_ROOT.mkdir(parents=True, exist_ok=True)
+
+    logger.info("视频目录: %s", VIDEO_DIR)
+    if not VIDEO_DIR.is_dir():
+        logger.warning("视频目录不存在，页面会提示；用 --video-dir 指定实际路径")
 
     logger.info("视频目录: %s", VIDEO_DIR)
     logger.info("批次目录: %s", BATCH_ROOT)
