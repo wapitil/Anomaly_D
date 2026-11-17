@@ -12,9 +12,9 @@ from common import IMAGE_SIZE, PROJECT_ROOT, build_model
 
 DEFAULT_CHECKPOINT = (
     PROJECT_ROOT
-    / "results/efficientad_s_640x360/EfficientAd/batch_one_white_point/latest/weights/lightning/model.ckpt"
+    / "efficientad/results/EfficientAd/batch_one_white_point/v4/weights/lightning/model.ckpt"
 )
-DEFAULT_OUTPUT = PROJECT_ROOT / "results/efficientad_x5"
+DEFAULT_OUTPUT = PROJECT_ROOT / "efficientad/results/onnx_features"
 OPSET = 11
 
 
@@ -35,7 +35,9 @@ class FeatureModel(nn.Module):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Export EfficientAD-S feature branches for X5 Mapper.")
+    parser = argparse.ArgumentParser(
+        description="Export diagnostic EfficientAD-S features (RGB float32, 0-1, NCHW)."
+    )
     parser.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args()
@@ -63,6 +65,8 @@ def main():
     )
     graph = onnx.load(str(onnx_path))
     onnx.checker.check_model(graph)
+    if graph.ir_version > 7:
+        raise RuntimeError(f"ONNX IR {graph.ir_version} exceeds the X5 toolchain limit")
     ops = Counter(node.op_type for node in graph.graph.node)
 
     state = checkpoint["state_dict"]
