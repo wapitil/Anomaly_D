@@ -1,12 +1,19 @@
 [project]
-name = "client"
+name = "Anomaly_D"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.11"
 dependencies = [
+    "anomalib==2.7.0",
     "fastapi>=0.136.3",
     "matplotlib>=3.10.9",
+    "onnx>=1.23.2",
+    "onnxsim>=0.7.3",
     "opencv-python>=5.0.0.93",
     "uvicorn>=0.38.0",
+]
+[tool.uv]
+environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]

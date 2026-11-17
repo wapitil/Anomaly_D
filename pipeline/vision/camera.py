@@ -8,7 +8,7 @@ import logging
 
 import cv2
 
-from common.camera import apply_controls
+from pipeline.camera import apply_controls
 
 LOG = logging.getLogger("camera")
 

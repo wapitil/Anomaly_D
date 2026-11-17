@@ -37,8 +37,8 @@ REPO_ROOT = TOOLS_DIR.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from vision.learn import build_bank
-from vision.model import DEFAULT_MODEL_PATH
+from pipeline.vision.learn import build_bank
+from pipeline.vision.model import DEFAULT_MODEL_PATH
 
 logger = logging.getLogger("curate_app")
 
@@ -499,7 +499,7 @@ def test_thread(batch, dropped):
             old.unlink()
 
         # 完全复用生产检测器：提特征、kNN、画框、三联图都是现成的
-        from vision.detector import VisionDetector
+        from pipeline.vision.detector import VisionDetector
 
         detector = VisionDetector(
             bank=BANK_PATH, pending_dir=test_dir, model_path=MODEL_PATH

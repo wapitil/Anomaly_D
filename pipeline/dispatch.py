@@ -21,7 +21,7 @@ import time
 from worker import InferWorker
 
 from pipeline import device
-from vision.detector import save_anomaly_images
+from pipeline.vision.detector import save_anomaly_images
 
 logger = logging.getLogger(__name__)
 

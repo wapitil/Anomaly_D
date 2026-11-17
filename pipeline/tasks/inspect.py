@@ -11,7 +11,7 @@
 import logging
 from pathlib import Path
 
-from vision.detector import VisionDetector
+from pipeline.vision.detector import VisionDetector
 
 logger = logging.getLogger(__name__)
 

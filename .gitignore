@@ -10,3 +10,11 @@ wechat_config.json
 .workbuddy/
 密钥.md
 video/
+
+# 
+backup/
+efficientad/results/
+
+# 
+*.jpg
+*.npy

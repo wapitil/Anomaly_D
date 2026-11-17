@@ -11,7 +11,7 @@
 import logging
 from pathlib import Path
 
-from vision.learn import Recorder, build_bank
+from pipeline.vision.learn import Recorder, build_bank
 
 logger = logging.getLogger(__name__)
 

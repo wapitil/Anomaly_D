@@ -12,9 +12,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from vision.camera import open_camera
-from vision.learn import PATCH_COLUMNS, PATCH_ROWS, Nearest, fuse
-from vision.model import (
+from pipeline.vision.camera import open_camera
+from pipeline.vision.learn import PATCH_COLUMNS, PATCH_ROWS, Nearest, fuse
+from pipeline.vision.model import (
     DEFAULT_MODEL_PATH,
     IMAGE_HEIGHT,
     IMAGE_WIDTH,

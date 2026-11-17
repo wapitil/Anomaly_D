@@ -15,8 +15,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from vision.camera import open_camera
-from vision.model import (
+from pipeline.vision.camera import open_camera
+from pipeline.vision.model import (
     DEFAULT_MODEL_PATH,
     IMAGE_HEIGHT,
     IMAGE_WIDTH,
@@ -334,7 +334,9 @@ def build_bank(
                         "画面里有亮斑，这张正常样本不参与建库: %s", image_path
                     )
                     if progress is not None:
-                        progress(order, len(image_paths), f"跳过亮斑帧 {image_path.name}")
+                        progress(
+                            order, len(image_paths), f"跳过亮斑帧 {image_path.name}"
+                        )
                     continue
                 logger.debug("这张判出亮斑但人工已筛过，照用: %s", image_path)
 
@@ -357,7 +359,9 @@ def build_bank(
         extractor.close()
 
     if len(image_features) < 2:
-        raise RuntimeError(f"可用正常样本不足 2 张: {image_dir}（剔除亮斑 {skipped} 张）")
+        raise RuntimeError(
+            f"可用正常样本不足 2 张: {image_dir}（剔除亮斑 {skipped} 张）"
+        )
 
     # image_features 里的所有特征沿第一维拼接 (N*920, 384)
     all_features = np.concatenate(image_features)

@@ -18,7 +18,7 @@ from queue import Empty, Queue
 
 from pipeline.tasks.inspect import InspectTask
 from pipeline.tasks.learn import LearnTask
-from vision.learn import CAPTURE_INTERVAL
+from pipeline.vision.learn import CAPTURE_INTERVAL
 
 logger = logging.getLogger(__name__)
 
