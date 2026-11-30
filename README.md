@@ -1,80 +1,148 @@
-# Huahong Vision Pipeline
+# Huahong Vision Pipeline（EfficientAD）
 
-本项目运行在 RDK 设备上，负责布面学习、PatchCore 异常检测、硬件报警、停机/复机处理，以及向总服务端上报异常。
+运行在 RDK X5 的布面检测程序：GPIO 事件驱动，EfficientAD 三特征 BIN 推理 +
+CPU 后处理，异常人工裁决后归档。PatchCore 版本已停用，实验基线见
+`docs/x5_patchcore_experiment_summary.md`。
 
 ## 生产入口
 
 ```bash
-cd /app/huahong/20260601_pipeline   # 仓库根
+cd /home/wapiti/Projects/Anomaly_D
+python3 main.py
+python3 main.py --preset lights_on          # 临时切换相机预设
+python3 main.py --config config/pipeline.json
+```
+
+`main.py` 只做装配和收尾。调度在 `pipeline/dispatch.py`（固定 tick），
+帧处理在 `pipeline/tasks/`，推理线程在 `pipeline/worker.py`，
+相机原语在 `pipeline/camera.py`，GPIO 在 `pipeline/gpio.py`。
+BPU 推理用 `hbm_runtime`（RDK OS >= 3.5.0 板端自带，支持 featuremap 输出模型），
+不再依赖 `hobot_dnn`。
+
+## 部署（开发机 → RDK X5）
+
+生产程序整体跑在板端，代码、配置、模型三者都要同步过去。
+
+**1. 板端前置条件**（RDK OS ≥ 3.5.0，均为系统自带，无需 pip 安装）：
+
+```bash
+python3 -c "import hbm_runtime; print(hbm_runtime ok)"
+python3 -c "import Hobot.GPIO; print(gpio ok)"
+python3 -c "import cv2, numpy; print(cv2, cv2.__version__)"
+```
+
+**2. 同步代码与模型**（开发机执行，`<board>` 换成板端地址；rsync 前先打版本快照，VERSION 会随代码同步，板端启动时打印）：
+
+```bash
+git describe --tags --always --dirty > VERSION
+```
+排除训练数据和开发专用目录，板端不需要它们）：
+
+```bash
+rsync -av --delete \
+  --exclude ".git" --exclude ".venv" --exclude ".planning" \
+  --exclude "backup" --exclude "video" \
+  --exclude "efficientad/results" --exclude "data/batch_one" \
+  --exclude "__pycache__" \
+  ./ wapiti@<board>:/home/wapiti/Projects/Anomaly_D/
+```
+
+`models/` 里的 ONNX（约 31MB）板端用不到，如需精简可在板端删除，
+或同步时加 `--exclude "models/*.onnx"`。
+
+**3. 板端首跑验证**（按顺序，都过了再整机跑）：
+
+```bash
+# 单图评估：验证 BIN + postprocess.npz 配对、hbm_runtime 输出 dtype 为 float
+python3 efficientad/evaluate_bin.py models/efficientad_s_features_bayese_640x360_nv12.bin \
+  data/eval_images models/postprocess.npz --score-threshold 0.55
+
+# 整机：先接相机和 GPIO，默认关灯预设
 python3 main.py
 ```
 
-仓库根 `main.py` 是唯一生产入口，只做装配和收尾。主循环在 `pipeline/dispatch.py`（固定 0.1s 一拍，`step()` 五件事顺序固定：取事件 → 读通知 → 读结论 → 查线程错误 → 心跳），帧处理在 `pipeline/tasks/`（检测、学习两个任务），GPIO 原语在 `pipeline/device.py`。生产运行时不要同时启动摄像头预览、拍照工具或独立 RDK Server，它们会占用相同的摄像头、GPIO 或端口。
+首跑重点看日志三处：相机预设写入是否全部读回校验通过、hbm_runtime
+首帧有无 dtype/形状报错、异常归档目录是否正常创建。
 
-## 子模块
+**4. 开机自启（可选，暂未配置）**：稳定后可用 systemd user service
+拉起 `python3 main.py`，配置样例后续补。
 
-| 路径 | 用途 | 重点 |
-| --- | --- | --- |
-| `pipeline/dispatch.py` | 调度主循环：四阶段状态机、异常裁决、报警灯 | 推理线程只写共享字段，主循环每拍读最新值，没有通知队列 |
-| `pipeline/tasks/` | 检测、学习两个任务（build / on_event / decide / close） | 相机和 BPU 只被推理线程触碰 |
-| `pipeline/device.py` | GPIO 输入监听、报警继电器 | 出发/到达用双边沿注册 + 回调读电平判方向，引脚 BOARD 编号 |
-| `vision/`（仓库根） | 布面识别、BPU 特征提取、学习建库和异常检测 | 与 PC 侧训练共用，详见 `vision/README.md` |
-| `data/` | 学习数据、检查图片和异常归档 | 目录名称直接说明数据用途 |
-| `models/` | 当前 normal bank、上一版 bank 和 BPU 模型 | 生产程序只依赖这里保留的三个文件 |
-| `tools/` | 相机调试台 | 预览/抓拍配对/录制/体检见 `tools/app.py` |
-| `scripts/` | systemd 开机自启安装和卸载 | 部署时使用 |
-| `docs/` | 板端部署说明和示例图片 | 开机自启见 `rdk/docs/autostart.md` |
+## 配置与灯光
 
-`archives/` 是历史手工备份，不被任何生产代码读取。部署新设备时不要复制该目录。
+所有可调参数集中在 `config/pipeline.json`：
 
-## 数据目录
+- `camera.presets`：V4L2 控制项集合。默认 `lights_off`（2ms 曝光 + gain 100）
+  和 `lights_on`（10ms 曝光 + gain 60）。可直接编辑或在文件里新增预设，
+  用 `--preset` / `ANOMALY_PRESET` 切换。
+- `detect.threshold`：分数阈值；`detect.mask`：四角/边缘屏蔽尺寸；
+  `detect.resize`、`detect.nv12_mode`：预处理方式。
+- `gpio`：BOARD 引脚；`timing`：主循环、心跳和帧间隔。
 
-```text
-data/
-├── normal/                       通过布面筛选、实际用于建立 normal bank 的图片和 mask
-└── anomaly/                      异常、误报、停机和布面不足测试图片
+相机控制项在起流前写入并读回校验，超量程/读不回会在日志中告警。
+
+## 硬件自检
+
+`pipeline/gpio.py` 里带一个 `SelfCheck` 状态机：依次驱动报警器、三色灯
+（RGB 引脚只在自检里用，生产代码不碰），再等出发位/停车位/学习开关的
+电平变化；输出项由人确认，超时即失败。
+
+```python
+from pipeline.gpio import SelfCheck
+
+check = SelfCheck(config["gpio"])
+check.start()
+check.snapshot()          # 轮询进度
+check.confirm("alarm", True)   # 人工确认输出项
 ```
 
-详细文件结构和清理规则见 `data/README.md`。
+## 目录
 
-## 学习流程
-
-```text
-收到学习请求
-  -> 归档当前 bank 为 previous_memory_bank.npz
-  -> 释放检测摄像头
-  -> 等待车离开出发位
-  -> 标定当前布面的颜色阈值和参考颜色
-  -> 连续两趟采集
-  -> 合格图片进入 data/normal
-  -> 建立 current_memory_bank.npz
-  -> 重新启动检测器
-```
-
-学习图片统一缩放为 `320x180`。只有 mask 内的有效布面 patch 参与建库，背景和补齐的上下文不参与评分。
+| 路径 | 用途 |
+| --- | --- |
+| `config/` | 生产参数、相机预设 |
+| `pipeline/` | 调度、worker、GPIO、相机、视觉层、任务 |
+| `pipeline/vision/efficientad.py` | 三特征 BIN 前向、CPU 后处理、异常图/画框/归档 |
+| `pipeline/gpio.py` | GPIO 原语 + `SelfCheck` 硬件自检状态机（RGB 仅自检用） |
+| `pipeline/tasks/inspect.py` | 检测任务：一帧一结论，异常后暂停本趟 |
+| `pipeline/tasks/collect.py` | 采集任务：采正常图供 GPU 重训，不再在板端建库 |
+| `models/` | BIN 模型 + 同 checkpoint 的 `postprocess.npz`（运行时唯一模型目录） |
+| `efficientad/results/onnx_features/` | 导出中间产物：ONNX 与当时生成的 npz（以 `models/` 为准） |
+| `data/anomaly/` | `待确认` / `停机` / `误报` 三级归档 |
+| `data/normal/` | 采集的正常图批次，含 `manifest.json` |
+| `efficientad/` | PC 训练、评估、导出与板端评估脚本 |
 
 ## 检测流程
 
-```text
-车离开出发位
-  -> 每 0.5 秒读取一帧
-  -> 生成布面 mask
-  -> 布面不足：跳过模型检测，按需保存测试二联图
-  -> 提取 layer2/layer3 特征
-  -> 与 normal bank 做最近邻评分
-  -> 超过阈值：保存待确认图片并上报
-  -> 收到停机：归档到 data/anomaly/停机
-  -> 收到复机：归档到 data/anomaly/误报
-```
+1. 车离开出发位后，每 `frame_interval` 秒取一帧。
+2. JPEG 解码、缩放到 640x360、转 NV12，送 BIN 得到 teacher/student/autoencoder 三个特征。
+3. CPU 侧按分位数做距离归一与插值，生成 640x360 异常图，取最大值换算 0~1 分数。
+4. 分数超阈值时保存待确认原图和叠加图，暂停本趟等待裁决。
+5. 收到停机 -> 归档到 `data/anomaly/停机` 并亮报警灯；
+   收到复机 -> 归档到 `data/anomaly/误报` 并恢复检测/本趟。
 
-异常最终保留原图、`320x180` 图和三联诊断图。用于接口上传的压缩框选图只在待确认阶段存在，分类完成后删除。
+## 采集与重训
 
-## 首次部署
+按学习按钮后进入采集阶段，连续两趟（趟数可配置）采正常图到
+`data/normal/<时间戳>/`，写 `manifest.json` 记录相机预设与配置快照。
+采集结束自动回到检测。板端不训练、不建库；换布或调参时把该批次拷回开发机，
+用 `efficientad/train.py` 重训 student，再走导出/量化流程生成新 BIN 和 `postprocess.npz`，两个文件一起放入 `models/`。
 
-BPU C++ 提取器需要编译时运行：
+## PC 侧脚本（在开发机执行）
 
 ```bash
-bash pc/training/build_extractor.sh
+cd efficientad
+python train.py --max-steps 20000
+python export_onnx.py --checkpoint <ckpt>
+# PC 端验证导出一致性（可选）：python verify_onnx.py --checkpoint <ckpt>
+# hb_mapper 转 BIN 的配置与命令见 efficientad/README.md
 ```
 
-开机自启安装方法见 `docs/autostart.md`。
+## 板端单图验证
+
+```bash
+python3 efficientad/evaluate_bin.py \
+  models/efficientad_s_features_bayese_640x360_nv12.bin \
+  data/eval_images \
+  models/postprocess.npz \
+  --score-threshold 0.55
+```

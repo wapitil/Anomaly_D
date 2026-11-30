@@ -1,35 +1,31 @@
-"""板端生产入口。没有参数、没有模拟：事件从 GPIO 来，结论写归档目录。
+"""板端生产入口：装配配置、GPIO、推理线程和调度器。
 
-整份文件只做"装配 + 收尾"：事件队列、推理线程和调度器在这里接起来。
-循环在 pipeline/dispatch.py，帧处理在 pipeline/tasks/，算法在 vision/。
+    python3 main.py
+    python3 main.py --preset lights_on     # 临时切换相机参数预设
+    python3 main.py --config config/pipeline.json
 
-    python main.py
-
-数据目录统一在仓库根 data/，模型在 models/：
-    data/normal/     学习采到的正常样本（建库输入，每次学习前清空）
-    data/anomaly/    异常归档（待确认 / 停机 / 误报）
-    data/HB_APP/     视频抽帧批次（体检台挑样本，tools/curate_*.py 用）
-    models/cur_feat.npz   当前生效的 normal bank
+参数都在 config/pipeline.json；灯光/曝光用 preset 表示，可直接编辑该文件新增预设。
 """
 
+import argparse
 import logging
+import os
 import sys
 import threading
 from pathlib import Path
 from queue import Queue
 
-REPO_ROOT = Path(__file__).resolve().parent
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-from pipeline import device
+from pipeline import gpio
+from pipeline.config import load_config
+from pipeline.version import read_version
 from pipeline.dispatch import Dispatcher
 from pipeline.worker import InferWorker
 
 logger = logging.getLogger(__name__)
-
-DATA_DIR = REPO_ROOT / "data"
-BANK_PATH = REPO_ROOT / "models" / "cur_feat.npz"  # 当前学习特征库
 
 
 def setup_logging():
@@ -40,37 +36,48 @@ def setup_logging():
     )
 
 
-def setup_monitors(event_queue):
-    """组装 GPIO 监听：出发位 / 停车位 / 学习按钮。
-
-    device.py 只提供监听原语；设备自检跑通过才上生产，这里不做检查。
-    """
-    device.setup_gpio()
-    device.start_position_monitor(event_queue)
-    threading.Thread(
-        target=device.monitor_learn_button, args=(event_queue,), daemon=True
-    ).start()
-    logger.info("GPIO 监听已启动（出发位 / 停车位 / 学习按钮）")
+def parse_args():
+    parser = argparse.ArgumentParser(description="EfficientAD 布面检测生产入口")
+    parser.add_argument("--config", type=Path, default=None, help="配置文件路径")
+    parser.add_argument("--preset", type=str, default=None, help="相机参数预设名")
+    return parser.parse_args()
 
 
 def main():
+    args = parse_args()
     setup_logging()
 
-    events = Queue()  # GPIO 监听的事件都进这里，dispatch 每拍非阻塞取出
-    worker = InferWorker(bank_path=BANK_PATH, data_dir=DATA_DIR)
-    dispatcher = Dispatcher(worker, events, DATA_DIR)
+    if args.preset:
+        os.environ["ANOMALY_PRESET"] = args.preset
+    config = load_config(args.config)
+    logger.info("版本: %s", read_version(ROOT))
+    logger.info("配置已加载: %s", config.path)
+
+    events = Queue()
+    worker = InferWorker(config, ROOT)
+    dispatcher = Dispatcher(worker, events, config, ROOT)
 
     worker.start()
-    setup_monitors(events)
-    worker.switch("inspect")  # 上电即进入检测；bank 不存在时推理线程会通知
 
+    pins = config["gpio"]
+    gpio.setup(pins)
+    gpio.start_position_monitor(events, pins)
+    threading.Thread(
+        target=gpio.monitor_learn_button,
+        args=(events, pins["learn_pin"]),
+        daemon=True,
+    ).start()
+    logger.info("GPIO 监听已启动（出发位 / 停车位 / 学习按钮）")
+
+    worker.switch("inspect")
     try:
         dispatcher.run()
     except KeyboardInterrupt:
         logger.info("收到 Ctrl-C，开始收尾")
     finally:
-        dispatcher.close()  # 停推理线程、释放相机
-        device.cleanup_gpio()
+        dispatcher.close()
+        gpio.alarm_off(pins["alarm_pin"])
+        gpio.cleanup()
         logger.info("已退出")
 
 

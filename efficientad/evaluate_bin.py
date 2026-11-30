@@ -1,5 +1,6 @@
 """Evaluate the three-output EfficientAD feature BIN on RDK X5.
 
+Inference uses hbm_runtime (RDK X5, RDK OS >= 3.5.0, board built-in).
 Run from the project root on X5:
     python3 efficientad/evaluate_bin.py --compare --score-threshold .55
 """
@@ -14,9 +15,9 @@ import numpy as np
 
 WIDTH, HEIGHT = 640, 360
 OUTPUT_DIR = Path("efficientad/output")
-MODEL_PATH = Path("data/models/efficientad_s_features_bayese_640x360_nv12.bin")
+MODEL_PATH = Path("models/efficientad_s_features_bayese_640x360_nv12.bin")
 IMAGE_DIR = Path("data/eval_images")
-CONSTANTS_PATH = Path("data/models/postprocess.npz")
+CONSTANTS_PATH = Path("models/postprocess.npz")
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 FEATURE_HEIGHT, FEATURE_WIDTH = 82, 152
 FEATURE_CHANNELS = (384, 768, 384)
@@ -50,32 +51,62 @@ def image_to_nv12(bgr, mode):
     return np.concatenate((y, uv.reshape(-1)))
 
 
-def read_feature(output, name, channels):
-    data = np.asarray(output.buffer)
-    props = output.properties
-    layout = str(props.layout).upper()
-    if data.dtype != np.float32:
-        raise ValueError(f"{name}: expected float32 output, got {data.dtype}; check quantization")
-    if data.ndim != 4:
+def feature_to_nchw(array, name, channels):
+    """Normalize an hbm_runtime output to (1, C, 82, 152); NHWC and aligned padding OK."""
+    if array.ndim != 4:
+        raise ValueError(f"{name}: expected a 4D output, got {array.shape}")
+    if array.dtype not in (np.float16, np.float32, np.float64):
         raise ValueError(
-            f"{name}: buffer shape={data.shape}, layout={layout}, "
-            f"shape={props.shape}, validShape={props.validShape}, "
-            f"alignedShape={props.alignedShape}; need a 4D buffer to determine padding"
+            f"{name}: expected float output, got {array.dtype}; "
+            "integer output would need dequantization, check the runtime format"
         )
+    if (
+        array.shape[1] == channels
+        and array.shape[2] >= FEATURE_HEIGHT
+        and array.shape[3] >= FEATURE_WIDTH
+    ):
+        return np.ascontiguousarray(
+            array.astype(np.float32)[:, :channels, :FEATURE_HEIGHT, :FEATURE_WIDTH]
+        )
+    if (
+        array.shape[3] == channels
+        and array.shape[1] >= FEATURE_HEIGHT
+        and array.shape[2] >= FEATURE_WIDTH
+    ):
+        return np.ascontiguousarray(
+            array.astype(np.float32)[:, :FEATURE_HEIGHT, :FEATURE_WIDTH, :channels].transpose(0, 3, 1, 2)
+        )
+    raise ValueError(f"{name}: unexpected output shape {array.shape}")
+
+
+def read_feature(output, name, channels):
+    """Legacy hobot_dnn output reader (kept for reference; the diagnostic dump scripts were removed)."""
+    data = np.asarray(output.buffer)
+    layout = str(output.properties.layout).upper()
+    if data.dtype != np.float32:
+        raise ValueError(f"{name}: expected float32 output, got {data.dtype}")
+    if data.ndim != 4:
+        raise ValueError(f"{name}: buffer shape={data.shape}, need a 4D buffer")
 
     if layout in ("0", "NHWC", "HB_DNN_LAYOUT_NHWC"):
-        if (data.shape[0] != 1 or data.shape[1] < FEATURE_HEIGHT
-                or data.shape[2] < FEATURE_WIDTH or data.shape[3] < channels):
-            raise ValueError(f"{name}: unexpected NHWC buffer shape {data.shape}")
         data = data[:, :FEATURE_HEIGHT, :FEATURE_WIDTH, :channels].transpose(0, 3, 1, 2)
     elif layout in ("2", "NCHW", "HB_DNN_LAYOUT_NCHW"):
-        if (data.shape[0] != 1 or data.shape[1] < channels
-                or data.shape[2] < FEATURE_HEIGHT or data.shape[3] < FEATURE_WIDTH):
-            raise ValueError(f"{name}: unexpected NCHW buffer shape {data.shape}")
         data = data[:, :channels, :FEATURE_HEIGHT, :FEATURE_WIDTH]
     else:
-        raise ValueError(f"{name}: unknown layout {layout}, buffer shape={data.shape}")
+        raise ValueError(f"{name}: unknown layout {layout}")
     return np.ascontiguousarray(data)
+
+
+def load_model(model_path):
+    """Load the BIN with hbm_runtime; returns (runtime, model_name, input_name, output_names)."""
+    import hbm_runtime
+
+    runtime = hbm_runtime.HB_HBMRuntime(str(model_path))
+    model_name = runtime.model_names[0]
+    input_name = runtime.input_names[model_name][0]
+    output_names = list(runtime.output_names[model_name])
+    print(f"model loaded: {model_path} (hbm_runtime, outputs={output_names})")
+    return runtime, model_name, input_name, output_names
 
 
 def make_map(teacher, student, ae, constants):
@@ -89,16 +120,17 @@ def make_map(teacher, student, ae, constants):
     return 0.5 * (st + stae)
 
 
-def forward(model, nv12, constants):
+def forward(meta, nv12, constants):
+    runtime, model_name, input_name, output_names = meta
     start = time.perf_counter()
-    outputs = model.forward(nv12)
+    outputs = runtime.run({model_name: {input_name: nv12}})
     inference_time = time.perf_counter() - start
-    if len(outputs) != 3:
-        raise ValueError(f"Expected three feature outputs, got {len(outputs)}")
-    features = [
-        read_feature(out, name, channels)
-        for out, name, channels in zip(outputs, FEATURE_NAMES, FEATURE_CHANNELS)
-    ]
+
+    result = outputs[model_name]
+    features = []
+    for index, (name, channels) in enumerate(zip(FEATURE_NAMES, FEATURE_CHANNELS)):
+        key = name if name in result else output_names[index]
+        features.append(feature_to_nchw(np.asarray(result[key]), name, channels))
     anomaly_map = make_map(*features, constants)
     return anomaly_map, inference_time, time.perf_counter() - start
 
@@ -130,7 +162,7 @@ def save_overlay(bgr, anomaly_map, score, threshold, raw_threshold, out_path):
     cv2.imwrite(str(out_path), canvas)
 
 
-def evaluate(model, images, image_dir, constants, resize_mode, nv12_mode, threshold, output_dir):
+def evaluate(meta, images, image_dir, constants, resize_mode, nv12_mode, threshold, output_dir):
     vis_dir = output_dir / "vis"
     vis_dir.mkdir(parents=True, exist_ok=True)
     rows, times = [], []
@@ -146,7 +178,7 @@ def evaluate(model, images, image_dir, constants, resize_mode, nv12_mode, thresh
         bgr = cv2.resize(bgr, (WIDTH, HEIGHT), interpolation=RESIZE_MODES[resize_mode])
         nv12 = image_to_nv12(bgr, nv12_mode)
         prep_time = time.perf_counter() - prep_start
-        anomaly_map, inference_time, elapsed = forward(model, nv12, constants)
+        anomaly_map, inference_time, elapsed = forward(meta, nv12, constants)
         raw_max = float(anomaly_map.max())
         score = float(np.clip(
             (raw_max - constants["image_threshold"])
@@ -172,8 +204,8 @@ def evaluate(model, images, image_dir, constants, resize_mode, nv12_mode, thresh
         })
         times.append((prep_time, inference_time, prep_time + elapsed))
 
-    with (output_dir / "results_board.csv").open("w", newline="") as file:
-        writer = csv.DictWriter(file, fieldnames=[
+    with (output_dir / "results_board.csv").open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=[
             "file", "raw_max", "score", "pred_label", "prep_ms", "bin_ms", "total_ms",
         ])
         writer.writeheader()
@@ -203,11 +235,9 @@ def main():
         if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES
     )
     if not images:
-        raise SystemExit(f"No images found in {args.image_dir}")
+        raise SystemExit(f"no images found in {args.image_dir}")
 
-    from hobot_dnn import pyeasy_dnn as dnn
-
-    model = dnn.load(str(args.model))[0]
+    meta = load_model(args.model)
     with np.load(args.constants) as data:
         constants = {name: float(data[name]) for name in data.files}
 
@@ -218,7 +248,7 @@ def main():
             ("area_i420", "area", "i420"),
         ):
             print(f"\n{name}:")
-            results[name] = evaluate(model, images, args.image_dir, constants, resize_mode,
+            results[name] = evaluate(meta, images, args.image_dir, constants, resize_mode,
                                      nv12_mode, args.score_threshold, args.output_dir / name)
         print("\nPer-image comparison (candidate - original):")
         for original, candidate in zip(results["linear_original"], results["area_i420"]):
@@ -229,7 +259,7 @@ def main():
                 f"total {original['total_ms']:.1f} -> {candidate['total_ms']:.1f} ms"
             )
     else:
-        evaluate(model, images, args.image_dir, constants, args.resize_mode, args.nv12_mode,
+        evaluate(meta, images, args.image_dir, constants, args.resize_mode, args.nv12_mode,
                  args.score_threshold, args.output_dir)
 
 

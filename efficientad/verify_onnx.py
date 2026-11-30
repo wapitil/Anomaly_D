@@ -10,7 +10,7 @@ from torch.nn import functional as F
 from torchvision.transforms import v2
 
 from common import DATA_VIEW_ROOT, IMAGE_SIZE, PROJECT_ROOT, build_model
-from export_x5 import DEFAULT_CHECKPOINT, DEFAULT_OUTPUT, FeatureModel
+from export_onnx import DEFAULT_CHECKPOINT, DEFAULT_OUTPUT, FeatureModel
 
 
 DEFAULT_PC = PROJECT_ROOT / "results/efficientad_pc_analysis"
