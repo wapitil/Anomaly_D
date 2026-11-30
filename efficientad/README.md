@@ -1,7 +1,8 @@
 # efficientad/
 
-EfficientAD-S 的训练、导出、验证与板端评估脚本。生产运行时只依赖
-`pipeline/`，本目录全部是 PC / 板端工具脚本，不参与整机流程。
+EfficientAD-S 的训练、导出与验证脚本，全部在 PC 运行。生产运行时只依赖
+`deploy/` 与 `task_detection/`，本目录不参与整机流程。板端评估与压测脚本
+见 `bench/`（`evaluate_bin.py`、`bench_pipeline.py`，2026-11-30 移入）。
 
 ## 文件一览
 
@@ -11,7 +12,6 @@ EfficientAD-S 的训练、导出、验证与板端评估脚本。生产运行时
 | `train.py` | GPU 训练入口（anomalib Engine，640x360 EfficientAD-S） | PC（GPU） |
 | `export_onnx.py` | 从 checkpoint 导出三特征 ONNX（teacher / student / autoencoder），并生成 `postprocess.npz` 后处理常量 | PC |
 | `verify_onnx.py` | PC 端验证：ONNX 特征 vs PyTorch 原始模型，误差超容差直接报错退出 | PC |
-| `evaluate_bin.py` | 板端单图/批量评估 BIN 模型（hbm_runtime），输出分数 CSV | RDK X5 |
 | `results/` | 训练产物（`EfficientAd/`）、ONNX 与常量（`onnx_features/`）、PC 分析（`efficientad_pc_analysis/`） | — |
 
 已删除（2026-11-30）：`evaluate_pc.py`（PatchCore 时代遗留）、
@@ -43,7 +43,7 @@ hb_mapper makertbin --config <mapper.yaml> --model-type onnx
 mkdir -p models && cp <new.bin> <new.npz> models/
 
 # 6. 板端评估
-python3 efficientad/evaluate_bin.py \
+python3 bench/evaluate_bin.py \
   models/efficientad_s_features_bayese_640x360_nv12.bin \
   data/eval_images \
   models/postprocess.npz \

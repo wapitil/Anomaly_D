@@ -55,7 +55,7 @@ rsync -av --delete \
 
 ```bash
 # 单图评估：验证 BIN + postprocess.npz 配对、hbm_runtime 输出 dtype 为 float
-python3 efficientad/evaluate_bin.py models/efficientad_s_features_bayese_640x360_nv12.bin \
+python3 bench/evaluate_bin.py models/efficientad_s_features_bayese_640x360_nv12.bin \
   data/eval_images models/postprocess.npz --score-threshold 0.55
 
 # 整机：先接相机和 GPIO，默认关灯预设
@@ -74,7 +74,8 @@ python3 main.py
 串行合计 ≈ 400ms/帧。两个开关都在 `config/pipeline.json`：
 
 - `detect.pipeline: true`——三段流水线：前处理 / BPU / 后处理三线程重叠，
-  单帧吞吐从三段相加降为最慢一段（约 BIN 的 185ms）。`false` 退回串行。
+  板端实测稳态吞吐 **130ms/帧 ≈ 7.7 FPS**（串行 400ms/帧 ≈ 2.5 FPS）。
+  `false` 退回串行。
 - `bpu_cores` 调度参数经板端实测无收益（默认已吃满双核，BIN ≈185ms 持平），
   配置中已移除；代码保留该能力，换模型后如需可再启用。
 
@@ -85,10 +86,11 @@ python3 main.py
 流水线不用相机也能测：图片目录当帧源跑真实三段流水线（与 evaluate_bin
 共用同一批图片）：
 
-    python3 efficientad/bench_pipeline.py --frames 30
+    python3 bench/bench_pipeline.py --frames 30
 
-输出每帧 wall time；稳态均值应接近 BIN 耗时（~185ms），首帧是流水线
-填充会慢。整机验证再看日志"检测流水线已启动"与异常日志耗时。
+输出每帧 wall time；稳态均值应接近或优于 BIN 耗时，首帧是流水线
+填充会慢。板端评估与压测脚本统一在 `bench/`，详见 `bench/README.md`。
+整机验证再看日志"检测流水线已启动"与异常日志耗时。
 
 ## 配置与灯光
 
@@ -168,7 +170,7 @@ python export_onnx.py --checkpoint <ckpt>
 ## 板端单图验证
 
 ```bash
-python3 efficientad/evaluate_bin.py \
+python3 bench/evaluate_bin.py \
   models/efficientad_s_features_bayese_640x360_nv12.bin \
   data/eval_images \
   models/postprocess.npz \

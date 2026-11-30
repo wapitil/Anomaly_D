@@ -1,5 +1,15 @@
 # Changelog
 
+## 未发布
+
+- **bench/ 目录**：板端评估与压测脚本从 `efficientad/` 移出，独立成
+  `bench/`（`evaluate_bin.py`、`bench_pipeline.py`），附使用说明与实测结果
+  （`bench/README.md`）；相关文档路径同步更新
+- **流水线板端实测**：bench_pipeline 30 帧，首帧 867ms（流水线填充），
+  稳态平均 **130.3ms/帧 ≈ 7.7 FPS**，优于最慢段（BIN ~185ms）理论值；
+  并行时各段独占耗时因 CPU 争抢变长属正常现象。吞吐瓶颈在 BIN 推理段
+  （模型地板），软件层面优化到此为止
+
 ## v0.1.0 - 2026-11-30
 
 首个里程碑：EfficientAD 三特征方案在 RDK X5 板端跑通，完成架构定稿与性能优化。

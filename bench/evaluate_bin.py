@@ -2,7 +2,7 @@
 
 Inference uses hbm_runtime (RDK X5, RDK OS >= 3.5.0, board built-in).
 Run from the project root on X5:
-    python3 efficientad/evaluate_bin.py --compare --score-threshold .55
+    python3 bench/evaluate_bin.py --compare --score-threshold .55
 """
 
 import argparse
@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 
 WIDTH, HEIGHT = 640, 360
-OUTPUT_DIR = Path("efficientad/output")
+OUTPUT_DIR = Path("bench/output")
 MODEL_PATH = Path("models/efficientad_s_features_bayese_640x360_nv12.bin")
 IMAGE_DIR = Path("data/eval_images")
 CONSTANTS_PATH = Path("models/postprocess.npz")

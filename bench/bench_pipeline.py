@@ -1,8 +1,8 @@
 """Pipeline throughput bench: image directory as the frame source, running the real 3-stage pipeline.
 
 Usage from the project root on the board:
-    python3 efficientad/bench_pipeline.py                      # data/eval_images, 30 frames
-    python3 efficientad/bench_pipeline.py <image_dir> --frames 50
+    python3 bench/bench_pipeline.py                      # data/eval_images, 30 frames
+    python3 bench/bench_pipeline.py <image_dir> --frames 50
 
 Serial baseline (evaluate_bin, single image): ~400 ms per frame (prep+BIN+post serial sum).
 The pipeline should converge to the slowest segment (BIN ~185 ms); the first frame
