@@ -47,7 +47,11 @@
   },
   "model": {
     "bin": "models/efficientad_s_features_bayese_640x360_nv12.bin",
-    "constants": "models/postprocess.npz"
+    "constants": "models/postprocess.npz",
+    "bpu_cores": [
+      0,
+      1
+    ]
   },
   "detect": {
     "threshold": 0.55,
@@ -57,7 +61,8 @@
       "corner_height": 0,
       "corner_width": 0,
       "border": 0
-    }
+    },
+    "pipeline": true
   },
   "collect": {
     "trips": 2,

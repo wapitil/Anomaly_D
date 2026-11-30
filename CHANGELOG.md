@@ -1,0 +1,33 @@
+# Changelog
+
+## v0.1.0 - 2026-11-30
+
+首个里程碑：EfficientAD 三特征方案在 RDK X5 板端跑通，完成架构定稿与性能优化。
+
+### 新增
+
+- **EfficientAD 检测链路**：teacher / student / autoencoder 三特征 BIN（hbm_runtime）+ CPU 后处理，640×360 NV12 输入；阈值、掩码、画框全部配置化（`config/pipeline.json`）
+- **检测流水线**：前处理 / BPU / 后处理三线程重叠执行，单帧吞吐从三段相加（~400ms）降为最慢一段（~185ms）；随趟启停（出发启动、到达/暂停即停）；`detect.pipeline: false` 可退回串行路径
+- **BPU 双核调度**：`model.bpu_cores` 配置项；`evaluate_bin.py` 增加 `--bpu-cores` 参数供单/双核耗时对比
+- **采集任务**：板端按趟采集正常图落 `data/normal/<时间戳>/` 并写 manifest.json，供开发机 GPU 重训（板端不再建库）
+- **GPIO**：精简四信号原语（出发位 / 停车位 / 学习按钮 / 报警灯）+ `SelfCheck` 硬件自检状态机（三色灯仅自检时使用）
+- **相机参数预设**：灯光/曝光在 `config/pipeline.json` 的 presets 中切换，支持 `--preset` 和环境变量覆盖
+- **版本快照**：部署时 `git describe` 生成 VERSION，板端启动日志打印，排障可对版本
+- **部署文档**：README 部署小节（板端前置检查 / rsync 同步 / 首跑验证）
+
+### 结构
+
+- 代码按 AGV08 风格组织：`deploy/`（`device_*` 设备层 + `run_*` 运行入口 + config/version）与 `task_detection/`（检测业务的一切），原 `pipeline/` 取消
+- `efficientad/` 训练工具链定稿：common → train → export_onnx → verify_onnx → evaluate_bin，六步流程见 `efficientad/README.md`（含 hb_mapper yaml 重建模板）
+- 模型资产统一到 `models/`：BIN + postprocess.npz + ONNX 三件套，换模型只动这一个目录
+
+### 移除
+
+- 旧 `pipeline/device.py`（含 RGB 三色灯生产代码；备份于 `backup/device.py.bak-20261127`）
+- PatchCore 遗留脚本（evaluate_pc 等）、`video/raw`（842MB）、旧训练版本 v0–v3
+
+### 验证记录
+
+- 导出对齐：ONNX 与板端 BIN 特征 cosine ≥ 0.975（teacher 0.975 / student 0.997 / autoencoder 0.999）
+- hbm_runtime 输出确认为 float，无需反量化；重构前后分数完全一致
+- 板端单帧基线：prep ≈ 83ms，BIN ≈ 185ms（双核调度后待复测），后处理 ≈ 134ms

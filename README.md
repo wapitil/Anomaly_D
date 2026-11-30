@@ -68,6 +68,20 @@ python3 main.py
 **4. 开机自启（可选，暂未配置）**：稳定后可用 systemd user service
 拉起 `python3 main.py`，配置样例后续补。
 
+## 检测性能
+
+板端实测（evaluate_bin）：prep ≈ 83ms，BIN ≈ 185ms，后处理 ≈ 134ms，
+串行合计 ≈ 400ms/帧。两个开关都在 `config/pipeline.json`：
+
+- `model.bpu_cores: [0, 1]`——双 BPU 核调度；若单核更快可改 `[0]` 或删除。
+- `detect.pipeline: true`——三段流水线：前处理 / BPU / 后处理三线程重叠，
+  单帧吞吐从三段相加降为最慢一段（约 BIN 的 185ms）。`false` 退回串行。
+
+流水线随趟启停（出发启动，到达 / 异常暂停即停），不空闲空转。
+单帧时间降下来后可把 `timing.frame_interval` 从 0.5 往下调（如 0.25），
+同一趟布面扫的帧数接近翻倍。验证流水线生效：日志出现"检测流水线已启动"，
+异常日志里 prep/infer 耗时与单帧总延迟明显小于 400ms。
+
 ## 配置与灯光
 
 所有可调参数集中在 `config/pipeline.json`：

@@ -83,8 +83,9 @@ def read_feature(array, name, channels):
 class EfficientADBpu:
     """单个 EfficientAD 三特征 BIN 的推理会话。"""
 
-    def __init__(self, model_path):
+    def __init__(self, model_path, bpu_cores=None):
         self.model_path = model_path
+        self.bpu_cores = list(bpu_cores) if bpu_cores else None
         self.model = None
         self.model_name = None
         self.input_name = None
@@ -97,6 +98,14 @@ class EfficientADBpu:
         self.model_name = self.model.model_names[0]
         self.input_name = self.model.input_names[self.model_name][0]
         self.output_names = list(self.model.output_names[self.model_name])
+        if self.bpu_cores:
+            try:
+                self.model.set_scheduling_params(
+                    bpu_cores={self.model_name: self.bpu_cores}
+                )
+                logger.info("BPU 调度核心: %s", self.bpu_cores)
+            except Exception as exc:
+                logger.warning("设置 BPU 调度核心失败，按运行时默认调度: %s", exc)
         logger.info("BPU 模型已加载: %s 输出=%s", self.model_path.name, self.output_names)
 
     def infer(self, nv12):

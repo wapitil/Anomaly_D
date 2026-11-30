@@ -97,7 +97,7 @@ def read_feature(output, name, channels):
     return np.ascontiguousarray(data)
 
 
-def load_model(model_path):
+def load_model(model_path, bpu_cores=None):
     """Load the BIN with hbm_runtime; returns (runtime, model_name, input_name, output_names)."""
     import hbm_runtime
 
@@ -105,6 +105,12 @@ def load_model(model_path):
     model_name = runtime.model_names[0]
     input_name = runtime.input_names[model_name][0]
     output_names = list(runtime.output_names[model_name])
+    if bpu_cores:
+        try:
+            runtime.set_scheduling_params(bpu_cores={model_name: bpu_cores})
+            print(f"BPU cores: {bpu_cores}")
+        except Exception as exc:
+            print(f"BPU cores {bpu_cores} not applied ({exc}); runtime default")
     print(f"model loaded: {model_path} (hbm_runtime, outputs={output_names})")
     return runtime, model_name, input_name, output_names
 
@@ -227,6 +233,8 @@ def main():
     parser.add_argument("--resize-mode", choices=RESIZE_MODES, default="linear")
     parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR)
     parser.add_argument("--score-threshold", type=float, default=0.5)
+    parser.add_argument("--bpu-cores", default="0,1",
+                        help="BPU cores for scheduling, comma separated; single core: 0")
     parser.add_argument("--compare", action="store_true", help="Run linear/original and area/i420 on the same images")
     args = parser.parse_args()
 
@@ -237,7 +245,8 @@ def main():
     if not images:
         raise SystemExit(f"no images found in {args.image_dir}")
 
-    meta = load_model(args.model)
+    cores = [int(part) for part in args.bpu_cores.split(",") if part.strip()]
+    meta = load_model(args.model, bpu_cores=cores or None)
     with np.load(args.constants) as data:
         constants = {name: float(data[name]) for name in data.files}
 
