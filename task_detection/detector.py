@@ -159,8 +159,11 @@ class _Pipeline:
     线程内异常记入 self.error，由 next_result 抛给上层任务失败路径。
     """
 
-    def __init__(self, detector):
+    def __init__(self, detector, frame_source=None):
+        """frame_source：可替换的帧源迭代器，yield (sequence, jpeg)；
+        None 表示用相机流。bench 工具用它注入图片目录。"""
         self.detector = detector
+        self.frame_source = frame_source
         self.prep_q = queue.Queue(maxsize=1)
         self.post_in = queue.Queue(maxsize=2)
         self.result_q = queue.Queue(maxsize=2)
@@ -223,12 +226,15 @@ class _Pipeline:
         detector = self.detector
         try:
             while self.running:
-                sequence, jpeg = detector.stream.next_frame(
-                    detector.last_sequence, timeout=0.5
-                )
-                if jpeg is None:
-                    continue
-                detector.last_sequence = sequence
+                if self.frame_source is not None:
+                    sequence, jpeg = next(self.frame_source)
+                else:
+                    sequence, jpeg = detector.stream.next_frame(
+                        detector.last_sequence, timeout=0.5
+                    )
+                    if jpeg is None:
+                        continue
+                    detector.last_sequence = sequence
                 start = time.perf_counter()
                 bgr, nv12 = detector._prepare(jpeg)
                 prep_ms = (time.perf_counter() - start) * 1000
