@@ -47,11 +47,7 @@
   },
   "model": {
     "bin": "models/efficientad_s_features_bayese_640x360_nv12.bin",
-    "constants": "models/postprocess.npz",
-    "bpu_cores": [
-      0,
-      1
-    ]
+    "constants": "models/postprocess.npz"
   },
   "detect": {
     "threshold": 0.55,

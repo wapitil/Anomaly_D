@@ -73,9 +73,10 @@ python3 main.py
 板端实测（evaluate_bin）：prep ≈ 83ms，BIN ≈ 185ms，后处理 ≈ 134ms，
 串行合计 ≈ 400ms/帧。两个开关都在 `config/pipeline.json`：
 
-- `model.bpu_cores: [0, 1]`——双 BPU 核调度；若单核更快可改 `[0]` 或删除。
 - `detect.pipeline: true`——三段流水线：前处理 / BPU / 后处理三线程重叠，
   单帧吞吐从三段相加降为最慢一段（约 BIN 的 185ms）。`false` 退回串行。
+- `bpu_cores` 调度参数经板端实测无收益（默认已吃满双核，BIN ≈185ms 持平），
+  配置中已移除；代码保留该能力，换模型后如需可再启用。
 
 流水线随趟启停（出发启动，到达 / 异常暂停即停），不空闲空转。
 单帧时间降下来后可把 `timing.frame_interval` 从 0.5 往下调（如 0.25），
