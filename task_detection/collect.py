@@ -9,7 +9,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
-from pipeline import config as app_config
+from deploy.device_camera import open_camera
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +35,7 @@ class CollectTask:
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         self.batch_dir = self.data_dir / "normal" / stamp
         self.batch_dir.mkdir(parents=True, exist_ok=False)
-        self.stream, self.preset = app_config.open_camera(self.config)
+        self.stream, self.preset = open_camera(self.config)
         logger.info("采集任务已就绪: %s，等待车离开出发位", self.batch_dir)
         return True
 

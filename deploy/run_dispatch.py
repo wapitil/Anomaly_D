@@ -8,8 +8,8 @@ import logging
 import queue
 import time
 
-from pipeline import gpio
-from pipeline.vision.efficientad import archive_result
+from deploy import device_gpio as gpio
+from task_detection.archive import archive_result
 
 logger = logging.getLogger(__name__)
 

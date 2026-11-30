@@ -19,11 +19,11 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from pipeline import gpio
-from pipeline.config import load_config
-from pipeline.version import read_version
-from pipeline.dispatch import Dispatcher
-from pipeline.worker import InferWorker
+from deploy import device_gpio as gpio
+from deploy.config import load_config
+from deploy.version import read_version
+from deploy.run_dispatch import Dispatcher
+from deploy.run_worker import InferWorker
 
 logger = logging.getLogger(__name__)
 

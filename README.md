@@ -13,9 +13,10 @@ python3 main.py --preset lights_on          # 临时切换相机预设
 python3 main.py --config config/pipeline.json
 ```
 
-`main.py` 只做装配和收尾。调度在 `pipeline/dispatch.py`（固定 tick），
-帧处理在 `pipeline/tasks/`，推理线程在 `pipeline/worker.py`，
-相机原语在 `pipeline/camera.py`，GPIO 在 `pipeline/gpio.py`。
+`main.py` 只做装配和收尾。目录组织沿用 AGV08 的思路：
+设备与运行入口在 `deploy/`（`run_dispatch.py` 调度主循环、`run_worker.py` 推理线程、
+`device_camera.py` / `device_gpio.py` / `device_bpu.py` 三个设备模块），
+检测业务的一切在 `task_detection/`（任务、检测器装配、纯算法、归档）。
 BPU 推理用 `hbm_runtime`（RDK OS >= 3.5.0 板端自带，支持 featuremap 输出模型），
 不再依赖 `hobot_dnn`。
 
@@ -82,7 +83,7 @@ python3 main.py
 
 ## 硬件自检
 
-`pipeline/gpio.py` 里带一个 `SelfCheck` 状态机：依次驱动报警器、三色灯
+`deploy/device_gpio.py` 里带一个 `SelfCheck` 状态机：依次驱动报警器、三色灯
 （RGB 引脚只在自检里用，生产代码不碰），再等出发位/停车位/学习开关的
 电平变化；输出项由人确认，超时即失败。
 
@@ -100,11 +101,16 @@ check.confirm("alarm", True)   # 人工确认输出项
 | 路径 | 用途 |
 | --- | --- |
 | `config/` | 生产参数、相机预设 |
-| `pipeline/` | 调度、worker、GPIO、相机、视觉层、任务 |
-| `pipeline/vision/efficientad.py` | 三特征 BIN 前向、CPU 后处理、异常图/画框/归档 |
-| `pipeline/gpio.py` | GPIO 原语 + `SelfCheck` 硬件自检状态机（RGB 仅自检用） |
-| `pipeline/tasks/inspect.py` | 检测任务：一帧一结论，异常后暂停本趟 |
-| `pipeline/tasks/collect.py` | 采集任务：采正常图供 GPU 重训，不再在板端建库 |
+| `deploy/run_dispatch.py` | 调度主循环：四阶段状态机（检测/异常/停机/采集） |
+| `deploy/run_worker.py` | 推理线程：唯一持有相机和 BPU |
+| `deploy/device_camera.py` | V4L2 相机层 + 曝光预设下发 |
+| `deploy/device_gpio.py` | GPIO 原语 + `SelfCheck` 硬件自检状态机（RGB 仅自检用） |
+| `deploy/device_bpu.py` | hbm_runtime 封装、NV12 打包、三特征输出整理 |
+| `task_detection/inspect.py` | 检测任务：一帧一结论，异常后暂停本趟 |
+| `task_detection/collect.py` | 采集任务：采正常图供 GPU 重训，不再在板端建库 |
+| `task_detection/detector.py` | 检测器：装配 BPU + 相机 + 后处理 |
+| `task_detection/postprocess.py` | 纯算法：异常图/分数/阈值/画框 |
+| `task_detection/archive.py` | 留证与三级归档（待确认/停机/误报） |
 | `models/` | BIN 模型 + 同 checkpoint 的 `postprocess.npz`（运行时唯一模型目录） |
 | `efficientad/results/onnx_features/` | 导出中间产物：ONNX 与当时生成的 npz（以 `models/` 为准） |
 | `data/anomaly/` | `待确认` / `停机` / `误报` 三级归档 |

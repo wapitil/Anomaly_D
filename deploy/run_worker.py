@@ -9,8 +9,8 @@ import threading
 import time
 from queue import Empty, Queue
 
-from pipeline.tasks.collect import CollectTask
-from pipeline.tasks.inspect import InspectTask
+from task_detection.collect import CollectTask
+from task_detection.inspect import InspectTask
 
 logger = logging.getLogger(__name__)
 

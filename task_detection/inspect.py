@@ -2,7 +2,7 @@
 
 import logging
 
-from pipeline.vision.efficientad import EfficientADDetector
+from task_detection.detector import EfficientADDetector
 
 logger = logging.getLogger(__name__)
 
