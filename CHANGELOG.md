@@ -2,6 +2,20 @@
 
 ## 未发布
 
+- **五态显示状态与三色灯接入生产**：dispatcher 由 phase + 任务状态推导
+  显示状态（检测中 / 发现异常 / 采集中 / 停机 / 未检测），变化时打
+  `[状态]` 日志并驱动三色灯（绿常亮 / 红闪 / 绿闪 / 红常亮 / 不亮），
+  闪烁由主循环 tick 驱动；报警器逻辑不变（停机响、复机停）
+- **灯控制下沉 device 层**：`device_gpio.py` 新增 `set_color` / `set_blink` /
+  `tick_lights`（低电平点亮，红绿同亮为黄），生产与自检共用一份代码
+- **SelfCheck 自检状态机删除**（未被生产入口引用），RGB 引脚改为生产状态灯使用
+- **日志分层与轮转**：状态变化加 `[状态]` 前缀、红外触发加 `[红外]`、
+  采集进度加 `[采集]`；GPIO 原始触发、复机路径等细节降为 DEBUG（默认不显示）；
+  新增 `logs/` 目录，`TimedRotatingFileHandler` 按天轮转、保留 10 天
+- **任务契约基类**：新增 `task_detection/base.py`（`build` / `on_event` /
+  `active` / `decide` / `close` 契约），InspectTask / CollectTask 继承，
+  worker / dispatcher 标注类型，IDE 可跳转
+- **phase 命名**：`halted` 改名 `stop`
 - **目录架构按职责分层定稿**：入口层（`main.py` / `run_dispatch.py` / `run_worker.py`）
   与公共层（`config.py` / `version.py`）从 `deploy/` 移到根目录；原 `deploy/` 的
   `device_*` 设备层独立成顶层 `device/`；`efficientad/` 改名 `pc/`（PC 训练工具链），

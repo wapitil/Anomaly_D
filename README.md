@@ -106,20 +106,20 @@ python3 main.py
 
 相机控制项在起流前写入并读回校验，超量程/读不回会在日志中告警。
 
-## 硬件自检
+## 显示状态与灯光
 
-`device/device_gpio.py` 里带一个 `SelfCheck` 状态机：依次驱动报警器、三色灯
-（RGB 引脚只在自检里用，生产代码不碰），再等出发位/停车位/学习开关的
-电平变化；输出项由人确认，超时即失败。
+`run_dispatch.py` 由 phase + 任务状态推导五个显示状态，状态变化时打
+`[状态]` 日志并驱动三色灯（低电平点亮，红绿同亮为黄）：
 
-```python
-from pipeline.gpio import SelfCheck
+| 显示状态 | 灯 | 含义 |
+| --- | --- | --- |
+| 检测中 | 绿常亮 | 检测任务正常跑 |
+| 采集中 | 绿闪 | 采正常图 |
+| 发现异常 | 红闪 | 本趟已暂停，等裁决 |
+| 停机 | 红常亮 | 已停机，等复机 |
+| 未检测 | 不亮 | 任务没在跑（开机未启动/启动失败/崩溃） |
 
-check = SelfCheck(config["gpio"])
-check.start()
-check.snapshot()          # 轮询进度
-check.confirm("alarm", True)   # 人工确认输出项
-```
+报警器（PIN15）独立：停机拉高响铃，复机拉低。
 
 ## 目录
 
@@ -128,12 +128,12 @@ check.confirm("alarm", True)   # 人工确认输出项
 | 层 | 路径 | 用途 |
 | --- | --- | --- |
 | 入口 | `main.py` | 板端进程装配入口 |
-| 入口 | `run_dispatch.py` | 调度主循环：四阶段状态机（检测/异常/停机/采集） |
+| 入口 | `run_dispatch.py` | 调度主循环：phase 状态机 + 五态显示状态与灯光 |
 | 入口 | `run_worker.py` | 推理线程：唯一持有相机和 BPU |
 | 公共 | `config.py` | 配置加载与校验（读 `config/pipeline.json`） |
 | 公共 | `version.py` | 从 `VERSION` 文件读取版本，启动时打印 |
 | 设备 | `device/device_camera.py` | V4L2 相机层 + 曝光预设下发 |
-| 设备 | `device/device_gpio.py` | GPIO 原语 + `SelfCheck` 硬件自检状态机（RGB 仅自检用） |
+| 设备 | `device/device_gpio.py` | GPIO 原语 + 报警器 + 生产状态灯控制 |
 | 设备 | `device/device_bpu.py` | hbm_runtime 封装、NV12 打包、三特征输出整理 |
 | 业务 | `task_detection/inspect.py` | 检测任务：一帧一结论，异常后暂停本趟 |
 | 业务 | `task_detection/collect.py` | 采集任务：采正常图供 GPU 重训，不再在板端建库 |

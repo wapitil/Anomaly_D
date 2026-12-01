@@ -6,12 +6,13 @@ stop_stream，避免空闲期空转 BPU。串行模式下这些调用都是空�
 
 import logging
 
+from task_detection.base import Task
 from task_detection.detector import EfficientADDetector
 
 logger = logging.getLogger(__name__)
 
 
-class InspectTask:
+class InspectTask(Task):
     name = "检测"
 
     def __init__(self, config, root):
@@ -30,15 +31,15 @@ class InspectTask:
     def on_event(self, event):
         if event == "出发":
             if self.paused:
-                logger.warning("本趟已暂停，忽略出发，等待复机")
+                logger.warning("[红外] 本趟已暂停，忽略出发，等待复机")
                 return False
             self.detector.start_stream()
             self.trip_active = True
-            logger.info("车已出发，开始本趟检测")
+            logger.info("[红外] 车已出发，开始本趟检测")
         elif event == "到达" and self.trip_active:
             self.trip_active = False
             self.detector.stop_stream()
-            logger.info("车已到达，本趟检测结束")
+            logger.info("[红外] 车已到达，本趟检测结束")
         return False
 
     def active(self):
@@ -68,7 +69,7 @@ class InspectTask:
         if self.paused:
             self.paused = False
             self.detector.start_stream()
-            logger.info("复机：恢复本趟检测")
+            logger.debug("复机：恢复本趟检测")
 
     def close(self):
         if self.detector is not None:

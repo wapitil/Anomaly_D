@@ -10,11 +10,12 @@ from datetime import datetime
 from pathlib import Path
 
 from device.device_camera import open_camera
+from task_detection.base import Task
 
 logger = logging.getLogger(__name__)
 
 
-class CollectTask:
+class CollectTask(Task):
     name = "采集"
 
     def __init__(self, config, root):
@@ -47,12 +48,17 @@ class CollectTask:
             self.trip_dir = self.batch_dir / f"trip{self.trip}"
             self.trip_dir.mkdir(parents=True, exist_ok=True)
             self.trip_active = True
-            logger.info("开始第 %d/%d 趟采集", self.trip, self.total_trips)
+            logger.info("[采集] 开始第 %d/%d 趟", self.trip, self.total_trips)
             return False
 
         if event == "到达" and self.trip_active:
             self.trip_active = False
-            logger.info("第 %d/%d 趟采集结束，本趟 %d 帧", self.trip, self.total_trips, len(list(self.trip_dir.glob("*.jpg"))))
+            logger.info(
+                "[采集] 第 %d/%d 趟结束，本趟 %d 帧",
+                self.trip,
+                self.total_trips,
+                len(list(self.trip_dir.glob("*.jpg"))),
+            )
             if self.trip >= self.total_trips:
                 return True
         return False
@@ -81,7 +87,7 @@ class CollectTask:
         (self.batch_dir / "manifest.json").write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        logger.info("采集完成，共 %d 帧，清单: %s", self.count, self.batch_dir / "manifest.json")
+        logger.info("[采集] 完成，共 %d 帧，清单: %s", self.count, self.batch_dir / "manifest.json")
 
     def close(self):
         if self.stream is not None:

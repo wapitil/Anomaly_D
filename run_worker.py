@@ -7,26 +7,29 @@
 import logging
 import threading
 import time
+from pathlib import Path
 from queue import Empty, Queue
 
+from config import Config
+from task_detection.base import Task
 from task_detection.collect import CollectTask
 from task_detection.inspect import InspectTask
 
 logger = logging.getLogger(__name__)
 
-TASKS = {"inspect": InspectTask, "collect": CollectTask}
+TASKS: dict[str, type[Task]] = {"inspect": InspectTask, "collect": CollectTask}
 
 
 class InferWorker(threading.Thread):
-    def __init__(self, config, root):
+    def __init__(self, config: Config, root: Path):
         super().__init__(daemon=True, name="infer-worker")
         self.config = config
         self.root = root
         self.commands = Queue()
 
-        self.task = None
-        self.task_name = None
-        self.task_kind = None
+        self.task: Task | None = None
+        self.task_name: str | None = None
+        self.task_kind: str | None = None
         self.result = None
         self.result_at = 0.0
         self.note = None
