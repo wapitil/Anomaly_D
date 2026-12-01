@@ -2,10 +2,11 @@
 
 ## 未发布
 
-- **五态显示状态与三色灯接入生产**：dispatcher 由 phase + 任务状态推导
-  显示状态（检测中 / 发现异常 / 采集中 / 停机 / 未检测），变化时打
-  `[状态]` 日志并驱动三色灯（绿常亮 / 红闪 / 绿闪 / 红常亮 / 不亮），
-  闪烁由主循环 tick 驱动；报警器逻辑不变（停机响、复机停）
+- **五档状态与三色灯接入生产**：phase 升为唯一状态源，五档英文标识
+  （`running` 检测中 / `alert` 发现异常 / `collecting` 采集中 / `stop` 停机 /
+  `idle` 未检测，中文含义写在注释里）；`running`/`idle` 由任务状态自动同步。
+  状态变化时打 `[状态]` 日志并驱动三色灯（绿常亮 / 红闪 / 绿闪 / 红常亮 /
+  不亮），闪烁由主循环 tick 驱动；报警器逻辑不变（停机响、复机停）
 - **灯控制下沉 device 层**：`device_gpio.py` 新增 `set_color` / `set_blink` /
   `tick_lights`（低电平点亮，红绿同亮为黄），生产与自检共用一份代码
 - **SelfCheck 自检状态机删除**（未被生产入口引用），RGB 引脚改为生产状态灯使用
@@ -19,6 +20,9 @@
   `collect_failed` 合并为单一 `task_error`（具体中文原因进 payload），
   行为不变（都是回未检测 + error 日志）
 - **phase 命名**：`halted` 改名 `stop`
+- **代码瘦身**：删除未被引用的一次性调试代码（`V4L2Controls` 类及配套正则、
+  `RawMjpegStream.snapshot`）与 `backup/rdk_server/` 旧云端备份；状态不再有
+  "内部 phase + 中文显示状态"两套，删掉 `_display_state` 翻译层，统一为一套英文 phase
 - **目录架构按职责分层定稿**：入口层（`main.py` / `run_dispatch.py` / `run_worker.py`）
   与公共层（`config.py` / `version.py`）从 `deploy/` 移到根目录；原 `deploy/` 的
   `device_*` 设备层独立成顶层 `device/`；`efficientad/` 改名 `pc/`（PC 训练工具链），

@@ -1,11 +1,14 @@
 """调度主循环：固定 tick，事件 -> 通知 -> 结论 -> 错误 -> 状态同步 -> 心跳。
 
-内部 phase 四档：running(检测中) / alert(异常待裁决) / stop(停机) 为主线，
-collecting(采集中) 是从 running 插入的独立任务，结束自动回 running。
+phase 是唯一状态源，五档（英文标识，注释为中文）：
+- running    检测中：检测任务在跑，逐帧出结论
+- alert      发现异常：本趟暂停，等人工裁决（复机=误报 / 停机=真问题）
+- collecting 采集中：采正常图，结束自动回检测
+- stop       停机：任务已关，报警灯亮，只认复机
+- idle       未检测：任务没在跑（开机未启动 / 启动失败 / 崩溃），不亮灯
 
-对人和灯展示五个显示状态，由 phase + worker.task_name 推导：
-检测中 / 发现异常 / 采集中 / 停机 / 未检测(任务没在跑，含启动失败与崩溃)。
-显示状态变化时打 [状态] 日志并驱动三色灯；未检测不亮灯。
+running 与 idle 由 worker.task_name 自动同步：任务在跑是 running，
+没在跑是 idle；其余三档由本模块控制。状态变化时打 [状态] 日志并驱动三色灯。
 """
 
 import logging
@@ -18,13 +21,13 @@ from task_detection.archive import archive_result
 
 logger = logging.getLogger(__name__)
 
-# 显示状态 -> (灯颜色, 是否闪烁)。未检测不亮灯。
+# phase -> (灯颜色, 是否闪烁)。idle 不亮灯。
 LIGHTS = {
-    "检测中": ("green", False),
-    "采集中": ("green", True),
-    "发现异常": ("red", True),
-    "停机": ("red", False),
-    "未检测": (None, False),
+    "running": ("green", False),     # 检测中：绿常亮
+    "collecting": ("green", True),   # 采集中：绿闪
+    "alert": ("red", True),          # 发现异常：红闪
+    "stop": ("red", False),          # 停机：红常亮
+    "idle": (None, False),           # 未检测：不亮灯
 }
 
 
@@ -40,42 +43,33 @@ class Dispatcher:
         self.beat = float(timing.get("beat", 5.0))
 
         pins = config["gpio"]
-        self.learn_pin = pins["learn_pin"]
         self.alarm_pin = pins["alarm_pin"]
         data_dir = config.resolve(config["paths"]["data_dir"])
         self.halt_dir = data_dir / "anomaly" / "停机"
         self.false_dir = data_dir / "anomaly" / "误报"
 
-        self.phase = "running"
-        self.display_state = None
+        self.phase = "idle"
+        self.last_phase = None
         self.anomaly = None
         self.seen_result_at = 0.0
         self.seen_note_at = 0.0
         self.last_beat = 0.0
 
-    def _display_state(self):
-        """由 phase + worker.task_name 推导显示状态，纯读不改任何逻辑。"""
-        if self.phase == "stop":
-            return "停机"
-        if self.phase == "collecting":
-            return "采集中"
-        if self.phase == "alert":
-            return "发现异常"
-        if self.worker.task_name is None:
-            return "未检测"
-        return "检测中"
+    def _sync_phase(self):
+        """running 与 idle 由任务状态同步：任务在跑是 running，没在跑是 idle。"""
+        if self.phase in ("running", "idle"):
+            self.phase = "running" if self.worker.task_name else "idle"
 
-    def _sync_display_state(self):
-        """显示状态变化时打 [状态] 日志并驱动灯光。"""
-        state = self._display_state()
-        if state == self.display_state:
+    def _sync_state(self):
+        """phase 变化时打 [状态] 日志并驱动灯光。"""
+        if self.phase == self.last_phase:
             return
-        if self.display_state is None:
-            logger.info("[状态] %s", state)
+        if self.last_phase is None:
+            logger.info("[状态] %s", self.phase)
         else:
-            logger.info("[状态] %s → %s", self.display_state, state)
-        self.display_state = state
-        color, blink = LIGHTS[state]
+            logger.info("[状态] %s → %s", self.last_phase, self.phase)
+        self.last_phase = self.phase
+        color, blink = LIGHTS[self.phase]
         gpio.set_color(color)
         gpio.set_blink(blink)
 
@@ -85,7 +79,8 @@ class Dispatcher:
         self._read_notes()
         self._read_result()
         self._read_error()
-        self._sync_display_state()
+        self._sync_phase()
+        self._sync_state()
         gpio.tick_lights()
         if now - self.last_beat >= self.beat:
             self._beat(now)
@@ -136,7 +131,7 @@ class Dispatcher:
                 archive_result(self.anomaly, self.false_dir)
                 self.anomaly = None
             gpio.alarm_off(self.alarm_pin)
-            if self.phase == "stop" or self.worker.task_name is None:
+            if self.phase in ("stop", "idle"):
                 logger.debug("收到复机命令，重建检测任务")
                 self.worker.switch("inspect")
             else:
@@ -151,9 +146,7 @@ class Dispatcher:
 
         if event == "学习请求":
             if self.phase != "running":
-                logger.warning(
-                    "当前状态 %s，忽略采集请求", self._display_state()
-                )
+                logger.warning("当前状态 %s，忽略采集请求", self.phase)
                 return
             self.worker.switch("collect")
             self.phase = "collecting"
@@ -170,12 +163,12 @@ class Dispatcher:
         kind, payload = self.worker.note
 
         if kind == "collect_done":
-            self.phase = "running"
-            logger.debug("正常图采集完成，恢复检测")
+            self.phase = "idle"
+            logger.debug("正常图采集完成，回到检测")
         elif kind == "task_error":
             logger.error("任务出错，设备回到未检测: %s", payload)
-            if self.phase == "collecting":
-                self.phase = "running"
+            if self.phase != "stop":
+                self.phase = "idle"
 
     # ---- 3. 结论 ----
     def _read_result(self):
@@ -202,4 +195,4 @@ class Dispatcher:
     # ---- 5. 心跳 ----
     def _beat(self, now):
         self.last_beat = now
-        logger.info("[心跳] %s", self._display_state())
+        logger.info("[心跳] %s", self.phase)

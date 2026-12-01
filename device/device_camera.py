@@ -37,12 +37,6 @@ JPEG_END = b"\xff\xd9"
 READ_CHUNK = 64 * 1024
 BUFFER_COUNT = 4
 
-CONTROL_RE = re.compile(
-    r"^\s*(?P<name>[a-zA-Z0-9_]+)\s+0x[0-9a-fA-F]+\s+\((?P<type>[^)]+)\)\s+:\s*(?P<body>.*)$"
-)
-FIELD_RE = re.compile(r"(\w+)=(-?\d+)")
-
-
 # ---------------- 命令封装 ----------------
 def v4l2_text(device, *args, timeout=8):
     """跑一条 v4l2-ctl，stdout 和 stderr 合并返回（报错信息常在 stderr）。
@@ -181,61 +175,6 @@ def apply_controls(device):
         else:
             written[name] = value
     return written, issues
-
-
-class V4L2Controls:
-    """读写 V4L2 控制项（曝光、增益、白平衡……），供调试页调参用。"""
-
-    def __init__(self, device):
-        self.device = device
-
-    def list_controls(self):
-        output = run_v4l2(self.device, ["--list-ctrls-menus"], check=False)
-        controls, current = [], None
-        for line in output.splitlines():
-            match = CONTROL_RE.match(line)
-            if match:
-                body = match.group("body")
-                fields = {k: int(v) for k, v in FIELD_RE.findall(body)}
-                value_match = re.search(r"value=(-?\d+)(?:\s+\((.*?)\))?", body)
-                flags_match = re.search(r"flags=([a-zA-Z0-9_,]+)", body)
-                current = {
-                    "name": match.group("name"),
-                    "type": match.group("type"),
-                    "min": fields.get("min"),
-                    "max": fields.get("max"),
-                    "step": fields.get("step", 1),
-                    "default": fields.get("default"),
-                    "value": int(value_match.group(1)) if value_match else None,
-                    "value_label": value_match.group(2)
-                    if value_match and value_match.group(2)
-                    else None,
-                    "flags": flags_match.group(1).split(",") if flags_match else [],
-                    "menu": [],
-                }
-                controls.append(current)
-                continue
-            menu = re.match(r"^\s+(-?\d+):\s*(.+)$", line)
-            if current and menu:
-                current["menu"].append(
-                    {"value": int(menu.group(1)), "label": menu.group(2).strip()}
-                )
-        return controls
-
-    def set_control(self, name, value):
-        return self.set_controls({name: value})
-
-    def set_controls(self, values):
-        pairs = []
-        for name, value in values.items():
-            # 直接拼进命令行，名字只允许字母数字下划线
-            if not re.match(r"^[a-zA-Z0-9_]+$", name):
-                raise ValueError("invalid control name")
-            pairs.append(f"{name}={int(value)}")
-        if not pairs:
-            raise ValueError("no controls supplied")
-        run_v4l2(self.device, ["-c", ",".join(pairs)])
-        return self.list_controls()
 
 
 # ---------------- 档位与格式 ----------------
@@ -465,11 +404,6 @@ class RawMjpegStream:
                 lambda: self.sequence > last_sequence or not self.running, timeout
             )
             return self.sequence, self.latest
-
-    def snapshot(self):
-        """最新一帧的 JPEG 字节，没出图时返回 None。"""
-        with self.condition:
-            return self.latest
 
     def status(self):
         now = time.monotonic()
