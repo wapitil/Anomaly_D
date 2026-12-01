@@ -43,7 +43,7 @@ git describe --tags --always --dirty > VERSION
 rsync -av --delete \
   --exclude ".git" --exclude ".venv" --exclude ".planning" \
   --exclude "backup" --exclude "video" \
-  --exclude "efficientad/results" --exclude "data/batch_one" \
+  --exclude "pc/results" --exclude "data/batch_one" \
   --exclude "__pycache__" \
   ./ wapiti@<board>:/home/wapiti/Projects/Anomaly_D/
 ```
@@ -55,7 +55,7 @@ rsync -av --delete \
 
 ```bash
 # 单图评估：验证 BIN + postprocess.npz 配对、hbm_runtime 输出 dtype 为 float
-python3 bench/evaluate_bin.py models/efficientad_s_features_bayese_640x360_nv12.bin \
+python3 tools/evaluate_bin.py models/efficientad_s_features_bayese_640x360_nv12.bin \
   data/eval_images models/postprocess.npz --score-threshold 0.55
 
 # 整机：先接相机和 GPIO，默认关灯预设
@@ -86,10 +86,10 @@ python3 main.py
 流水线不用相机也能测：图片目录当帧源跑真实三段流水线（与 evaluate_bin
 共用同一批图片）：
 
-    python3 bench/bench_pipeline.py --frames 30
+    python3 tools/bench_pipeline.py --frames 30
 
 输出每帧 wall time；稳态均值应接近或优于 BIN 耗时，首帧是流水线
-填充会慢。板端评估与压测脚本统一在 `bench/`，详见 `bench/README.md`。
+填充会慢。板端评估与压测脚本统一在 `tools/`，详见 `tools/README.md`。
 整机验证再看日志"检测流水线已启动"与异常日志耗时。
 
 ## 配置与灯光
@@ -122,24 +122,29 @@ check.confirm("alarm", True)   # 人工确认输出项
 
 ## 目录
 
-| 路径 | 用途 |
-| --- | --- |
-| `config/` | 生产参数、相机预设 |
-| `deploy/run_dispatch.py` | 调度主循环：四阶段状态机（检测/异常/停机/采集） |
-| `deploy/run_worker.py` | 推理线程：唯一持有相机和 BPU |
-| `deploy/device_camera.py` | V4L2 相机层 + 曝光预设下发 |
-| `deploy/device_gpio.py` | GPIO 原语 + `SelfCheck` 硬件自检状态机（RGB 仅自检用） |
-| `deploy/device_bpu.py` | hbm_runtime 封装、NV12 打包、三特征输出整理 |
-| `task_detection/inspect.py` | 检测任务：一帧一结论，异常后暂停本趟 |
-| `task_detection/collect.py` | 采集任务：采正常图供 GPU 重训，不再在板端建库 |
-| `task_detection/detector.py` | 检测器：装配 BPU + 相机 + 后处理 |
-| `task_detection/postprocess.py` | 纯算法：异常图/分数/阈值/画框 |
-| `task_detection/archive.py` | 留证与三级归档（待确认/停机/误报） |
-| `models/` | BIN 模型 + 同 checkpoint 的 `postprocess.npz`（运行时唯一模型目录） |
-| `efficientad/results/onnx_features/` | 导出中间产物：ONNX 与当时生成的 npz（以 `models/` 为准） |
-| `data/anomaly/` | `待确认` / `停机` / `误报` 三级归档 |
-| `data/normal/` | 采集的正常图批次，含 `manifest.json` |
-| `efficientad/` | PC 训练、评估、导出与板端评估脚本 |
+按运行环境与职责分层，四类目录各司其职：
+
+| 层 | 路径 | 用途 |
+| --- | --- | --- |
+| 入口 | `main.py` | 板端进程装配入口 |
+| 入口 | `run_dispatch.py` | 调度主循环：四阶段状态机（检测/异常/停机/采集） |
+| 入口 | `run_worker.py` | 推理线程：唯一持有相机和 BPU |
+| 公共 | `config.py` | 配置加载与校验（读 `config/pipeline.json`） |
+| 公共 | `version.py` | 从 `VERSION` 文件读取版本，启动时打印 |
+| 设备 | `deploy/device_camera.py` | V4L2 相机层 + 曝光预设下发 |
+| 设备 | `deploy/device_gpio.py` | GPIO 原语 + `SelfCheck` 硬件自检状态机（RGB 仅自检用） |
+| 设备 | `deploy/device_bpu.py` | hbm_runtime 封装、NV12 打包、三特征输出整理 |
+| 业务 | `task_detection/inspect.py` | 检测任务：一帧一结论，异常后暂停本趟 |
+| 业务 | `task_detection/collect.py` | 采集任务：采正常图供 GPU 重训，不再在板端建库 |
+| 业务 | `task_detection/detector.py` | 检测器：装配 BPU + 相机 + 后处理 |
+| 业务 | `task_detection/postprocess.py` | 纯算法：异常图/分数/阈值/画框 |
+| 业务 | `task_detection/archive.py` | 留证与三级归档（待确认/停机/误报） |
+| PC 工具 | `pc/` | 训练 / 导出 / 验证，只在开发机执行，不参与板端运行 |
+| 板端工具 | `tools/` | 单图评估与流水线压测，只在板端执行，不参与整机流程 |
+| 资产 | `models/` | BIN 模型 + 同 checkpoint 的 `postprocess.npz`（运行时唯一模型目录） |
+| 资产 | `pc/results/onnx_features/` | 导出中间产物：ONNX 与当时生成的 npz（以 `models/` 为准） |
+| 数据 | `data/anomaly/` | `待确认` / `停机` / `误报` 三级归档 |
+| 数据 | `data/normal/` | 采集的正常图批次，含 `manifest.json` |
 
 ## 检测流程
 
@@ -155,22 +160,22 @@ check.confirm("alarm", True)   # 人工确认输出项
 按学习按钮后进入采集阶段，连续两趟（趟数可配置）采正常图到
 `data/normal/<时间戳>/`，写 `manifest.json` 记录相机预设与配置快照。
 采集结束自动回到检测。板端不训练、不建库；换布或调参时把该批次拷回开发机，
-用 `efficientad/train.py` 重训 student，再走导出/量化流程生成新 BIN 和 `postprocess.npz`，两个文件一起放入 `models/`。
+用 `pc/train.py` 重训 student，再走导出/量化流程生成新 BIN 和 `postprocess.npz`，两个文件一起放入 `models/`。
 
 ## PC 侧脚本（在开发机执行）
 
 ```bash
-cd efficientad
+cd pc
 python train.py --max-steps 20000
 python export_onnx.py --checkpoint <ckpt>
 # PC 端验证导出一致性（可选）：python verify_onnx.py --checkpoint <ckpt>
-# hb_mapper 转 BIN 的配置与命令见 efficientad/README.md
+# hb_mapper 转 BIN 的配置与命令见 pc/README.md
 ```
 
 ## 板端单图验证
 
 ```bash
-python3 bench/evaluate_bin.py \
+python3 tools/evaluate_bin.py \
   models/efficientad_s_features_bayese_640x360_nv12.bin \
   data/eval_images \
   models/postprocess.npz \

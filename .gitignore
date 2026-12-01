@@ -13,8 +13,8 @@ video/
 
 # 
 backup/
-efficientad/results/
-bench/output/
+pc/results/
+tools/output/
 
 # 
 *.jpg

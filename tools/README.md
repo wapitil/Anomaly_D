@@ -1,6 +1,6 @@
-# bench/
+# tools/
 
-板端（RDK X5）基准测试与评估脚本。与 `efficientad/`（PC 训练工具链）分离，
+板端（RDK X5）基准测试与评估脚本。与 `pc/`（PC 训练工具链）分离，
 本目录只在板端运行，不参与整机生产流程。
 
 ## 文件
@@ -14,15 +14,15 @@
 
 ```bash
 # 单图评估：验证模型与后处理常量配对
-python3 bench/evaluate_bin.py \
+python3 tools/evaluate_bin.py \
   models/efficientad_s_features_bayese_640x360_nv12.bin \
   data/eval_images \
   models/postprocess.npz \
   --score-threshold 0.55
 
 # 流水线吞吐压测（默认读 data/eval_images，30 帧）
-python3 bench/bench_pipeline.py --frames 30
-python3 bench/bench_pipeline.py <image_dir> --frames 50
+python3 tools/bench_pipeline.py --frames 30
+python3 tools/bench_pipeline.py <image_dir> --frames 50
 ```
 
 ## 板端实测结果（2026-11-30）
@@ -38,4 +38,4 @@ python3 bench/bench_pipeline.py <image_dir> --frames 50
 结论：软件层面已把 X5 现有模型榨满，吞吐瓶颈在 BIN 推理段（模型地板）。
 继续提速只能走模型路线（更小的教师/学生变体、降低模型计算量）。
 
-输出目录：`bench/output/`（evaluate_bin 的叠加图与 CSV）。
+输出目录：`tools/output/`（evaluate_bin 的叠加图与 CSV）。

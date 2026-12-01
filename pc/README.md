@@ -1,8 +1,8 @@
-# efficientad/
+# pc/
 
 EfficientAD-S 的训练、导出与验证脚本，全部在 PC 运行。生产运行时只依赖
 `deploy/` 与 `task_detection/`，本目录不参与整机流程。板端评估与压测脚本
-见 `bench/`（`evaluate_bin.py`、`bench_pipeline.py`，2026-11-30 移入）。
+见 `tools/`（`evaluate_bin.py`、`bench_pipeline.py`）。
 
 ## 文件一览
 
@@ -21,7 +21,7 @@ EfficientAD-S 的训练、导出与验证脚本，全部在 PC 运行。生产�
 ## 标准流程（按顺序执行）
 
 ```bash
-cd efficientad
+cd pc
 
 # 1. 训练（GPU，默认 70000 步，可缩短）
 python train.py --max-steps 20000
@@ -43,7 +43,7 @@ hb_mapper makertbin --config <mapper.yaml> --model-type onnx
 mkdir -p models && cp <new.bin> <new.npz> models/
 
 # 6. 板端评估
-python3 bench/evaluate_bin.py \
+python3 tools/evaluate_bin.py \
   models/efficientad_s_features_bayese_640x360_nv12.bin \
   data/eval_images \
   models/postprocess.npz \
@@ -57,7 +57,7 @@ python3 bench/evaluate_bin.py \
 
 ```yaml
 model_parameters:
-  onnx_model: "efficientad/results/onnx_features/efficientad_s_features.onnx"
+  onnx_model: "pc/results/onnx_features/efficientad_s_features.onnx"
   march: "bayes-e"
   layer_out_dump: false
 input_parameters:
@@ -76,7 +76,7 @@ calibration_parameters:
 
 - **运行时模型目录是 `models/`**：BIN 与 `postprocess.npz` 放在一起，
   且必须来自同一个 checkpoint，混用则归一化分数全错。
-- `efficientad/results/onnx_features/` 只是导出中间产物，运行以 `models/` 为准。
+- `pc/results/onnx_features/` 只是导出中间产物，运行以 `models/` 为准。
 - 训练/导出输入为 RGB float32 [0,1] NCHW 640x360；BIN 运行时输入为
   packed NV12（转换工具自动做 NV12→RGB 归一化）。
 - 板端推理用 `hbm_runtime`（RDK OS ≥ 3.5.0 自带），旧 `hobot_dnn` 已弃用。

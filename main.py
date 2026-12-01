@@ -20,10 +20,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from deploy import device_gpio as gpio
-from deploy.config import load_config
-from deploy.version import read_version
-from deploy.run_dispatch import Dispatcher
-from deploy.run_worker import InferWorker
+from config import load_config
+from version import read_version
+from run_dispatch import Dispatcher
+from run_worker import InferWorker
 
 logger = logging.getLogger(__name__)
 

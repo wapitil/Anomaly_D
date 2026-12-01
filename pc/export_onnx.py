@@ -12,9 +12,9 @@ from common import IMAGE_SIZE, PROJECT_ROOT, build_model
 
 DEFAULT_CHECKPOINT = (
     PROJECT_ROOT
-    / "efficientad/results/EfficientAd/batch_one_white_point/v4/weights/lightning/model.ckpt"
+    / "pc/results/EfficientAd/batch_one_white_point/v4/weights/lightning/model.ckpt"
 )
-DEFAULT_OUTPUT = PROJECT_ROOT / "efficientad/results/onnx_features"
+DEFAULT_OUTPUT = PROJECT_ROOT / "pc/results/onnx_features"
 OPSET = 11
 
 

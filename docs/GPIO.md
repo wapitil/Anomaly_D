@@ -13,7 +13,7 @@
 | `main.py` | 调用 `gpio.setup` / `start_position_monitor` / `monitor_learn_button` 完成装配 |
 
 `main.py` 启动时注册监听，硬件回调只把事件（出发 / 到达 / 学习请求）
-放入主事件队列；检测、采集、停机等阶段切换全部由 `deploy/run_dispatch.py`
+放入主事件队列；检测、采集、停机等阶段切换全部由 `run_dispatch.py`
 处理，GPIO 层不知道业务状态。
 
 ## 信号一览
