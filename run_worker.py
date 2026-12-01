@@ -1,7 +1,7 @@
 """推理线程：唯一持有相机和 BPU 的线程。
 
 主循环每 0.1s 做决策，本线程按配置周期完成一帧处理。
-任务出错时写 error 并发 task_error 通知（启动失败/运行崩溃/收尾失败共用），避免主循环停留在错误阶段。
+一切错误都写 task_error 通知（启动失败/运行崩溃/收尾失败共用），避免主循环停留在错误阶段。
 """
 
 import logging
@@ -34,7 +34,6 @@ class InferWorker(threading.Thread):
         self.result_at = 0.0
         self.note = None
         self.note_at = 0.0
-        self.error = None
         self.next_tick = 0.0
 
     # ---- 主循环调用的接口 ----
@@ -59,13 +58,19 @@ class InferWorker(threading.Thread):
             if command == "shutdown":
                 self._close_task()
                 break
-            if command == "switch":
-                self._switch(payload)
-            elif command == "event":
-                self._forward_event(payload)
-            elif command == "resume":
-                self._resume()
-            self._tick_if_due()
+            try:
+                if command == "switch":
+                    self._switch(payload)
+                elif command == "event":
+                    self._forward_event(payload)
+                elif command == "resume":
+                    self._resume()
+                self._tick_if_due()
+            except Exception as exc:
+                # 最后防线：连命令处理都兜不住时报一次 task_error 再退出线程
+                logger.exception("推理线程异常，线程退出")
+                self._fail(exc)
+                break
         logger.info("推理线程已退出")
 
     def _next_command(self):
@@ -142,7 +147,6 @@ class InferWorker(threading.Thread):
 
     def _fail(self, exc):
         self._close_task()
-        self.error = exc
         self._set_note("task_error", f"任务运行出错: {exc}")
 
     # ---- 周期执行 ----

@@ -8,7 +8,7 @@
   状态变化时打 `[状态]` 日志并驱动三色灯（绿常亮 / 红闪 / 绿闪 / 红常亮 /
   不亮），闪烁由主循环 tick 驱动；报警器逻辑不变（停机响、复机停）
 - **灯控制下沉 device 层**：`device_gpio.py` 新增 `set_color` / `set_blink` /
-  `tick_lights`（低电平点亮，红绿同亮为黄），生产与自检共用一份代码
+  `tick_lights`（低电平点亮，红绿同亮为黄），全仓灯控制只有这一份代码
 - **SelfCheck 自检状态机删除**（未被生产入口引用），RGB 引脚改为生产状态灯使用
 - **日志分层与轮转**：状态变化加 `[状态]` 前缀、红外触发加 `[红外]`、
   采集进度加 `[采集]`；GPIO 原始触发、复机路径等细节降为 DEBUG（默认不显示）；
@@ -17,8 +17,12 @@
   `active` / `decide` / `close` 契约），InspectTask / CollectTask 继承，
   worker / dispatcher 标注类型，IDE 可跳转
 - **worker 通知类型收敛**：`not_ready` / `start_failed` / `task_failed` /
-  `collect_failed` 合并为单一 `task_error`（具体中文原因进 payload），
-  行为不变（都是回未检测 + error 日志）
+  `collect_failed` 合并为单一 `task_error`（具体中文原因进 payload）；
+  进一步的错误通道也合并——删除 `worker.error` 与 dispatcher 的
+  `_read_error()`，线程最外层崩溃改走 `task_error` 通知（顺带补上原先
+  线程主循环没有外层捕获的漏洞）。现在 worker 只有 `collect_done` /
+  `task_error` 两种通知，异常结论的分数并入 `[状态]` 状态行，删掉重复的
+  "检测到异常" warning
 - **phase 命名**：`halted` 改名 `stop`
 - **代码瘦身**：删除未被引用的一次性调试代码（`V4L2Controls` 类及配套正则、
   `RawMjpegStream.snapshot`）与 `backup/rdk_server/` 旧云端备份；状态不再有

@@ -51,7 +51,7 @@ class InspectTask(Task):
             self.detector.stop_stream()
             self.detector.save_pending(result, self.pending_dir)
             self.paused = True
-            logger.warning(
+            logger.debug(
                 "检测到异常: score=%.6f threshold=%.2f raw=%.6f peak=%s box=%s "
                 "prep=%.1fms infer=%.1fms",
                 result["score"],

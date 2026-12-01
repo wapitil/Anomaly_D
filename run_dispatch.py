@@ -1,4 +1,4 @@
-"""调度主循环：固定 tick，事件 -> 通知 -> 结论 -> 错误 -> 状态同步 -> 心跳。
+"""调度主循环：固定 tick，事件 -> 通知 -> 结论 -> 状态同步 -> 心跳。
 
 phase 是唯一状态源，五档（英文标识，注释为中文）：
 - running    检测中：检测任务在跑，逐帧出结论
@@ -23,11 +23,11 @@ logger = logging.getLogger(__name__)
 
 # phase -> (灯颜色, 是否闪烁)。idle 不亮灯。
 LIGHTS = {
-    "running": ("green", False),     # 检测中：绿常亮
-    "collecting": ("green", True),   # 采集中：绿闪
-    "alert": ("red", True),          # 发现异常：红闪
-    "stop": ("red", False),          # 停机：红常亮
-    "idle": (None, False),           # 未检测：不亮灯
+    "running": ("green", False),  # 检测中：绿常亮
+    "collecting": ("green", True),  # 采集中：绿闪
+    "alert": ("red", True),  # 发现异常：红闪
+    "stop": ("red", False),  # 停机：红常亮
+    "idle": (None, False),  # 未检测：不亮灯
 }
 
 
@@ -64,10 +64,15 @@ class Dispatcher:
         """phase 变化时打 [状态] 日志并驱动灯光。"""
         if self.phase == self.last_phase:
             return
+        # 异常结论的分数并入状态行，避免同一次检出打两条日志
+        detail = ""
+        if self.phase == "alert" and self.anomaly is not None:
+            detail = " (score=%.6f threshold=%.2f)" % (
+                self.anomaly["score"], self.anomaly["threshold"])
         if self.last_phase is None:
-            logger.info("[状态] %s", self.phase)
+            logger.info("[状态] %s%s", self.phase, detail)
         else:
-            logger.info("[状态] %s → %s", self.last_phase, self.phase)
+            logger.info("[状态] %s → %s%s", self.last_phase, self.phase, detail)
         self.last_phase = self.phase
         color, blink = LIGHTS[self.phase]
         gpio.set_color(color)
@@ -78,7 +83,6 @@ class Dispatcher:
         self._drain_events()
         self._read_notes()
         self._read_result()
-        self._read_error()
         self._sync_phase()
         self._sync_state()
         gpio.tick_lights()
@@ -179,20 +183,8 @@ class Dispatcher:
             return
         self.anomaly = self.worker.result
         self.phase = "alert"
-        logger.warning(
-            "检测到异常: score=%.6f threshold=%.2f，本趟已暂停，等待人工裁决",
-            self.anomaly["score"],
-            self.anomaly["threshold"],
-        )
 
-    # ---- 4. 线程错误 ----
-    def _read_error(self):
-        if self.worker.error is None:
-            return
-        logger.error("推理线程异常: %s", self.worker.error)
-        self.worker.error = None
-
-    # ---- 5. 心跳 ----
+    # ---- 4. 心跳 ----
     def _beat(self, now):
         self.last_beat = now
         logger.info("[心跳] %s", self.phase)
