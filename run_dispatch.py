@@ -172,16 +172,8 @@ class Dispatcher:
         if kind == "collect_done":
             self.phase = "running"
             logger.debug("正常图采集完成，恢复检测")
-        elif kind == "collect_failed":
-            self.phase = "running"
-            logger.error("采集收尾失败: %s", payload)
-        elif kind in ("not_ready", "start_failed", "task_failed"):
-            if kind == "not_ready":
-                logger.warning("任务未能启动，设备保持空闲: %s", payload)
-            elif kind == "start_failed":
-                logger.error("任务启动失败: %s", payload)
-            else:
-                logger.error("任务运行失败，已回到空闲: %s", payload)
+        elif kind == "task_error":
+            logger.error("任务出错，设备回到未检测: %s", payload)
             if self.phase == "collecting":
                 self.phase = "running"
 

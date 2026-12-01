@@ -1,7 +1,7 @@
 """推理线程：唯一持有相机和 BPU 的线程。
 
 主循环每 0.1s 做决策，本线程按配置周期完成一帧处理。
-任务崩溃时写 error 并同时发 task_failed 通知，避免主循环停留在错误阶段。
+任务出错时写 error 并发 task_error 通知（启动失败/运行崩溃/收尾失败共用），避免主循环停留在错误阶段。
 """
 
 import logging
@@ -78,10 +78,10 @@ class InferWorker(threading.Thread):
     def _switch(self, name):
         self._close_task()
         if name is None:
-            logger.info("任务已关闭，返回空闲")
+            logger.debug("任务已关闭，返回未检测")
             return
         if name not in TASKS:
-            self._set_note("start_failed", f"unknown task: {name}")
+            self._set_note("task_error", f"未知任务名: {name}")
             return
 
         try:
@@ -89,10 +89,10 @@ class InferWorker(threading.Thread):
             opened = task.build()
         except Exception as exc:
             logger.exception("%s 任务启动失败", name)
-            self._set_note("start_failed", str(exc))
+            self._set_note("task_error", f"启动失败（相机/BPU 加载不出来）: {exc}")
             return
         if not opened:
-            self._set_note("not_ready", name)
+            self._set_note("task_error", f"{name} 启动条件不满足（相机/BPU 未就绪）")
             return
 
         self.task = task
@@ -127,7 +127,7 @@ class InferWorker(threading.Thread):
                 task.finish()
             except Exception as exc:
                 logger.exception("采集收尾失败")
-                self._set_note("collect_failed", str(exc))
+                self._set_note("task_error", f"采集收尾失败: {exc}")
             else:
                 self._set_note("collect_done", None)
         self._switch("inspect")
@@ -143,7 +143,7 @@ class InferWorker(threading.Thread):
     def _fail(self, exc):
         self._close_task()
         self.error = exc
-        self._set_note("task_failed", str(exc))
+        self._set_note("task_error", f"任务运行出错: {exc}")
 
     # ---- 周期执行 ----
     def _tick_if_due(self):

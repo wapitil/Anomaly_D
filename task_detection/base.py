@@ -28,7 +28,7 @@ class Task:
         self.root = root
 
     def build(self) -> bool:
-        """创建任务所需资源；返回 False 表示条件不满足（not_ready），不抛异常。"""
+        """创建任务所需资源；返回 False 表示条件不满足（如相机、BPU 未就绪），不抛异常。"""
         raise NotImplementedError
 
     def on_event(self, event: str) -> bool:

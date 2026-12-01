@@ -15,6 +15,9 @@
 - **任务契约基类**：新增 `task_detection/base.py`（`build` / `on_event` /
   `active` / `decide` / `close` 契约），InspectTask / CollectTask 继承，
   worker / dispatcher 标注类型，IDE 可跳转
+- **worker 通知类型收敛**：`not_ready` / `start_failed` / `task_failed` /
+  `collect_failed` 合并为单一 `task_error`（具体中文原因进 payload），
+  行为不变（都是回未检测 + error 日志）
 - **phase 命名**：`halted` 改名 `stop`
 - **目录架构按职责分层定稿**：入口层（`main.py` / `run_dispatch.py` / `run_worker.py`）
   与公共层（`config.py` / `version.py`）从 `deploy/` 移到根目录；原 `deploy/` 的
