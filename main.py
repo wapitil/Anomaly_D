@@ -19,11 +19,11 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from deploy import device_gpio as gpio
 from config import load_config
-from version import read_version
+from device import device_gpio as gpio
 from run_dispatch import Dispatcher
 from run_worker import InferWorker
+from version import read_version
 
 logger = logging.getLogger(__name__)
 

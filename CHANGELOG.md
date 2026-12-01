@@ -3,9 +3,9 @@
 ## 未发布
 
 - **目录架构按职责分层定稿**：入口层（`main.py` / `run_dispatch.py` / `run_worker.py`）
-  与公共层（`config.py` / `version.py`）从 `deploy/` 移到根目录，`deploy/` 只留
-  `device_*` 设备层；`efficientad/` 改名 `pc/`（PC 训练工具链），`bench/` 改名
-  `tools/`（板端评估压测）。每类目录按运行环境与职责划分，不再混放
+  与公共层（`config.py` / `version.py`）从 `deploy/` 移到根目录；原 `deploy/` 的
+  `device_*` 设备层独立成顶层 `device/`；`efficientad/` 改名 `pc/`（PC 训练工具链），
+  `bench/` 改名 `tools/`（板端评估压测）。每类目录按运行环境与职责划分，不再混放
 - **板端工具脚本归位**：评估与压测脚本独立成 `tools/`（`evaluate_bin.py`、
   `bench_pipeline.py`），附使用说明与实测结果（`tools/README.md`）
 - **流水线板端实测**：bench_pipeline 30 帧，首帧 867ms（流水线填充），

@@ -1,7 +1,7 @@
 """EfficientAD 检测器：组合 BPU 驱动、相机和 CPU 后处理。
 
 一帧一结论：相机帧 → 640x360 NV12 → BIN 三特征 → 异常图/分数。
-推理与后处理实现在 deploy.device_bpu 和 task_detection，
+推理与后处理实现在 device.device_bpu 和 task_detection，
 本类只做装配、时序和留证调用；相机只由该类持有。
 
 流水线模式（detect.pipeline = true）：前处理 / BPU / 后处理三段由独立
@@ -18,8 +18,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from deploy.device_bpu import RESIZE_MODES, EfficientADBpu, bgr_to_nv12
-from deploy.device_camera import open_camera
+from device.device_bpu import RESIZE_MODES, EfficientADBpu, bgr_to_nv12
+from device.device_camera import open_camera
 from task_detection import archive
 from task_detection.postprocess import (
     HEIGHT,

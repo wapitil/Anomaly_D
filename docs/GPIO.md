@@ -3,13 +3,13 @@
 所有引脚使用 `GPIO.BOARD` 物理编号，具体数值集中在 `config/pipeline.json`
 的 `gpio` 字段，代码里不写死。旧 `pipeline/device.py` 已删除
 （备份在 `backup/device.py.bak-20261127`），生产硬件接口由
-`deploy/device_gpio.py` 承担。
+`device/device_gpio.py` 承担。
 
 ## 文件职责
 
 | 文件 | 用途 |
 | --- | --- |
-| `deploy/device_gpio.py` | 生产 GPIO 原语（四个信号）+ `SelfCheck` 硬件自检状态机 |
+| `device/device_gpio.py` | 生产 GPIO 原语（四个信号）+ `SelfCheck` 硬件自检状态机 |
 | `main.py` | 调用 `gpio.setup` / `start_position_monitor` / `monitor_learn_button` 完成装配 |
 
 `main.py` 启动时注册监听，硬件回调只把事件（出发 / 到达 / 学习请求）

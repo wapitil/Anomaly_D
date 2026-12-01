@@ -22,7 +22,7 @@ if str(ROOT) not in sys.path:
 import numpy as np  # noqa: E402
 
 from config import load_config  # noqa: E402
-from deploy.device_bpu import EfficientADBpu  # noqa: E402
+from device.device_bpu import EfficientADBpu  # noqa: E402
 from task_detection.detector import EfficientADDetector, _Pipeline  # noqa: E402
 from task_detection.postprocess import load_constants  # noqa: E402
 

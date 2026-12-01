@@ -1,7 +1,7 @@
 # pc/
 
 EfficientAD-S 的训练、导出与验证脚本，全部在 PC 运行。生产运行时只依赖
-`deploy/` 与 `task_detection/`，本目录不参与整机流程。板端评估与压测脚本
+`device/` 与 `task_detection/`，本目录不参与整机流程。板端评估与压测脚本
 见 `tools/`（`evaluate_bin.py`、`bench_pipeline.py`）。
 
 ## 文件一览

@@ -9,7 +9,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
-from deploy.device_camera import open_camera
+from device.device_camera import open_camera
 
 logger = logging.getLogger(__name__)
 

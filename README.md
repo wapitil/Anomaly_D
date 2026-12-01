@@ -13,9 +13,10 @@ python3 main.py --preset lights_on          # 临时切换相机预设
 python3 main.py --config config/pipeline.json
 ```
 
-`main.py` 只做装配和收尾。目录组织沿用 AGV08 的思路：
-设备与运行入口在 `deploy/`（`run_dispatch.py` 调度主循环、`run_worker.py` 推理线程、
-`device_camera.py` / `device_gpio.py` / `device_bpu.py` 三个设备模块），
+`main.py` 只做装配和收尾。目录组织按运行环境与职责分层：
+入口（`main.py` / `run_dispatch.py` 调度主循环 / `run_worker.py` 推理线程）与公共层
+（`config.py` / `version.py`）在根目录，设备层在 `device/`
+（`device_camera.py` / `device_gpio.py` / `device_bpu.py` 三个设备模块），
 检测业务的一切在 `task_detection/`（任务、检测器装配、纯算法、归档）。
 BPU 推理用 `hbm_runtime`（RDK OS >= 3.5.0 板端自带，支持 featuremap 输出模型），
 不再依赖 `hobot_dnn`。
@@ -107,7 +108,7 @@ python3 main.py
 
 ## 硬件自检
 
-`deploy/device_gpio.py` 里带一个 `SelfCheck` 状态机：依次驱动报警器、三色灯
+`device/device_gpio.py` 里带一个 `SelfCheck` 状态机：依次驱动报警器、三色灯
 （RGB 引脚只在自检里用，生产代码不碰），再等出发位/停车位/学习开关的
 电平变化；输出项由人确认，超时即失败。
 
@@ -131,9 +132,9 @@ check.confirm("alarm", True)   # 人工确认输出项
 | 入口 | `run_worker.py` | 推理线程：唯一持有相机和 BPU |
 | 公共 | `config.py` | 配置加载与校验（读 `config/pipeline.json`） |
 | 公共 | `version.py` | 从 `VERSION` 文件读取版本，启动时打印 |
-| 设备 | `deploy/device_camera.py` | V4L2 相机层 + 曝光预设下发 |
-| 设备 | `deploy/device_gpio.py` | GPIO 原语 + `SelfCheck` 硬件自检状态机（RGB 仅自检用） |
-| 设备 | `deploy/device_bpu.py` | hbm_runtime 封装、NV12 打包、三特征输出整理 |
+| 设备 | `device/device_camera.py` | V4L2 相机层 + 曝光预设下发 |
+| 设备 | `device/device_gpio.py` | GPIO 原语 + `SelfCheck` 硬件自检状态机（RGB 仅自检用） |
+| 设备 | `device/device_bpu.py` | hbm_runtime 封装、NV12 打包、三特征输出整理 |
 | 业务 | `task_detection/inspect.py` | 检测任务：一帧一结论，异常后暂停本趟 |
 | 业务 | `task_detection/collect.py` | 采集任务：采正常图供 GPU 重训，不再在板端建库 |
 | 业务 | `task_detection/detector.py` | 检测器：装配 BPU + 相机 + 后处理 |
