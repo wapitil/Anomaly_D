@@ -84,7 +84,7 @@ def main():
     ).start()
     logger.info("GPIO 监听已启动（出发位 / 停车位 / 学习按钮）")
 
-    worker.switch("inspect")
+    worker.switch("inspect")  # 默认进入检测模式
     try:
         dispatcher.run()
     except KeyboardInterrupt:

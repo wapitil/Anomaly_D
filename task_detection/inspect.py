@@ -21,7 +21,9 @@ class InspectTask(Task):
         self.detector = None
         self.trip_active = False
         self.paused = False
-        self.pending_dir = config.resolve(config["paths"]["data_dir"]) / "anomaly" / "待确认"
+        self.pending_dir = (
+            config.resolve(config["paths"]["data_dir"]) / "anomaly" / "待确认"
+        )
 
     def build(self):
         self.detector = EfficientADDetector(self.config, self.root)

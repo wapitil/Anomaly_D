@@ -46,7 +46,7 @@ def step(self):
 
 ## 面对意外的日志
 
-一个意外通常打两条：worker 层 `logger.exception` 记技术原因（带堆栈，给你排障），dispatcher 层记状态后果。全部是 warning / error 级，永远显示：
+dispatcher 层记状态后果。全部是 warning / error 级，永远显示：
 
 | 级别 | 日志 | 来源函数 | 什么意外 |
 | --- | --- | --- | --- |
@@ -71,3 +71,64 @@ def step(self):
 | 不亮 | 未检测（`idle`，按复机重试） |
 
 报警器（PIN15）与灯独立：停机拉高响铃，复机拉低。
+
+### worker 的工作流程
+
+```python
+# main.py
+worker.switch("inspect")  # 默认进入检测模式
+
+# run_worker.py
+# ---- 线程主体 ----
+    def run(self):
+        logger.info("推理线程已启动")
+        while True:
+            command, payload = self._next_command()
+            if command == "shutdown":
+                self._close_task()
+                break
+            try:
+                if command == "switch":
+                    self._switch(payload) # 在这里处理指令
+                elif command == "event":
+                    self._forward_event(payload)
+                elif command == "resume":
+                    self._resume()
+                self._tick_if_due()
+            except Exception as exc:
+                # 最后防线：连命令处理都兜不住时报一次 task_error 再退出线程
+                logger.exception("推理线程异常，线程退出")
+                self._fail(exc)
+                break
+        logger.info("推理线程已退出")
+ 
+TASKS: dict[str, type[Task]] = {"inspect": InspectTask, "collect": CollectTask}
+
+# ---- 指令处理 ----
+    def _switch(self, name):
+        self._close_task()
+        if name is None:
+            logger.debug("任务已关闭，返回未检测")
+            return
+
+        try:
+            task = TASKS[name](self.config, self.root) # 进入 InspectTask
+            opened = task.build()
+        except Exception as exc:
+            logger.exception("%s 任务启动失败", name)
+            self._set_note("task_error", f"启动失败（相机/BPU 加载不出来）: {exc}")
+            return
+        if not opened:
+            self._set_note("task_error", f"{name} 启动条件不满足（相机/BPU 未就绪）")
+            return
+
+        self.task = task
+        self.task_name = task.name
+        self.task_kind = name
+        self.next_tick = time.monotonic()
+        logger.info("已切换到 %s 任务", task.name)
+```
+
+&nbsp;
+
+### InspectTask AND CollectTask

@@ -68,7 +68,9 @@ class Dispatcher:
         detail = ""
         if self.phase == "alert" and self.anomaly is not None:
             detail = " (score=%.6f threshold=%.2f)" % (
-                self.anomaly["score"], self.anomaly["threshold"])
+                self.anomaly["score"],
+                self.anomaly["threshold"],
+            )
         if self.last_phase is None:
             logger.info("[状态] %s%s", self.phase, detail)
         else:

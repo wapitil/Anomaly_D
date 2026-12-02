@@ -111,7 +111,9 @@ class EfficientADDetector:
         bgr = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
         if bgr is None:
             raise ValueError("JPEG 解码失败")
-        bgr = cv2.resize(bgr, (WIDTH, HEIGHT), interpolation=RESIZE_MODES[self.resize_mode])
+        bgr = cv2.resize(
+            bgr, (WIDTH, HEIGHT), interpolation=RESIZE_MODES[self.resize_mode]
+        )
         return bgr, bgr_to_nv12(bgr, self.nv12_mode)
 
     def _conclude(self, sequence, jpeg, bgr, features, prep_ms, infer_ms):

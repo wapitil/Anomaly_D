@@ -68,6 +68,7 @@ def setup(pins):
 
 # ---------------- 报警器 ----------------
 
+
 def alarm_on(pin):
     _gpio().output(int(pin), _gpio().HIGH)
 
@@ -129,6 +130,7 @@ def tick_lights():
 
 # ---------------- 位置监听 ----------------
 
+
 def start_position_monitor(event_queue, pins):
     """注册出发/到达监听；事件写入队列，无常驻轮询线程。"""
     gpio = _gpio()
@@ -178,9 +180,7 @@ def monitor_learn_button(event_queue, pin):
     gpio = _gpio()
     pin = int(pin)
     while True:
-        triggered = gpio.wait_for_edge(
-            pin, gpio.FALLING, bouncetime=200, timeout=1000
-        )
+        triggered = gpio.wait_for_edge(pin, gpio.FALLING, bouncetime=200, timeout=1000)
         if triggered == pin:
             logger.debug("学习按钮触发: pin=%s", pin)
             event_queue.put("学习请求")

@@ -85,9 +85,6 @@ class InferWorker(threading.Thread):
         if name is None:
             logger.debug("任务已关闭，返回未检测")
             return
-        if name not in TASKS:
-            self._set_note("task_error", f"未知任务名: {name}")
-            return
 
         try:
             task = TASKS[name](self.config, self.root)

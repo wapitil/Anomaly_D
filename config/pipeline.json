@@ -67,7 +67,7 @@
   "timing": {
     "tick": 0.1,
     "beat": 5.0,
-    "frame_interval": 0.5
+    "frame_interval": 0.2
   },
   "paths": {
     "data_dir": "data"
