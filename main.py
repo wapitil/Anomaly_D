@@ -20,7 +20,6 @@ from config import load_config
 from device import device_gpio as gpio
 from run_dispatch import Dispatcher
 from run_worker import InferWorker
-from version import read_version
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +64,6 @@ def main():
     setup_logging(ROOT)
 
     config = load_config(args.config)
-    logger.debug("版本: %s", read_version(ROOT))
     logger.debug("配置已加载: %s", config.path)
 
     # 绑定是第一步：绑不上就停在这里，不装配检测、不开始检测

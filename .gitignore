@@ -19,5 +19,4 @@ tools/output/
 # 
 *.jpg
 *.npy
-VERSION
 logs/
