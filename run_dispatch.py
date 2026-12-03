@@ -13,6 +13,7 @@ running 与 idle 由 worker.task_name 自动同步：任务在跑是 running，
 
 import logging
 import queue
+import threading
 import time
 
 import uplink
@@ -65,6 +66,11 @@ class Dispatcher:
         self.seen_note_at = 0.0
         self.last_beat = 0.0
 
+        self.status_queue = queue.Queue()
+        threading.Thread(
+            target=self._status_loop, daemon=True, name="status-upload"
+        ).start()
+
     def _sync_phase(self):
         """running 与 idle 由任务状态同步：任务在跑是 running，没在跑是 idle。"""
         if self.phase in ("running", "idle"):
@@ -89,7 +95,7 @@ class Dispatcher:
         color, blink = LIGHTS[self.phase]
         gpio.set_color(color)
         gpio.set_blink(blink)
-        uplink.post_status(self.config, PHASE_STATUS[self.phase])
+        self.status_queue.put(PHASE_STATUS[self.phase])
 
     def step(self):
         now = time.monotonic()
@@ -201,3 +207,13 @@ class Dispatcher:
     def _beat(self, now):
         self.last_beat = now
         logger.debug("[心跳] %s", self.phase)
+
+    # ---- 5. 状态上报（后台线程） ----
+    def _status_loop(self):
+        """后台消费状态队列并上报；网络请求不阻塞主循环。"""
+        while True:
+            status = self.status_queue.get()
+            try:
+                uplink.post_status(self.config, status)
+            except Exception:
+                logger.exception("状态上报线程异常")

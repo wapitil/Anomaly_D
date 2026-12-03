@@ -104,23 +104,25 @@ def post_alarm(config, image, captured_at=None):
         "mac": _mac(),
         "captured_at": captured_at or datetime.now().isoformat(timespec="seconds"),
     }
-    files = {"image": open(image, "rb")}
+    stream = None
     try:
+        stream = open(image, "rb")
         resp = requests.post(
             server["base_url"] + server["report_path"],
             data=data,
-            files=files,
+            files={"image": stream},
             timeout=server["timeout"],
         )
         ok = 200 <= resp.status_code < 300
         if not ok:
             logger.warning("[上报] 服务器返回 %s", resp.status_code)
         return ok
-    except requests.RequestException as exc:
-        logger.warning("[上报] 请求失败: %s", exc)
+    except (requests.RequestException, OSError) as exc:
+        logger.warning("[上报] 失败: %s", exc)
         return False
     finally:
-        files["image"].close()
+        if stream is not None:
+            stream.close()
 
 
 def post_status(config, status):

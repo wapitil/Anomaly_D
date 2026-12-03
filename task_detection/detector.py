@@ -93,8 +93,8 @@ class EfficientADDetector:
     # ---- 串行路径（流水线关闭时的原始实现） ----
     def _detect_sync(self):
         sequence, jpeg = self.stream.next_frame(self.last_sequence, timeout=2)
-        if jpeg is None:
-            raise RuntimeError("相机没有输出 JPEG 帧")
+        if jpeg is None or sequence == self.last_sequence:
+            raise RuntimeError("相机没有输出新的 JPEG 帧")
         self.last_sequence = sequence
 
         prep_start = time.perf_counter()
@@ -231,7 +231,9 @@ class _Pipeline:
                     sequence, jpeg = detector.stream.next_frame(
                         detector.last_sequence, timeout=0.5
                     )
-                    if jpeg is None:
+                    if jpeg is None or sequence == detector.last_sequence:
+                        if not detector.stream.running:
+                            raise RuntimeError("相机停流，无法获取新帧")
                         continue
                     detector.last_sequence = sequence
                 start = time.perf_counter()
