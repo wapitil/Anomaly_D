@@ -15,6 +15,7 @@ import logging
 import queue
 import time
 
+import uplink
 from device import device_gpio as gpio
 from run_worker import InferWorker
 from task_detection.archive import archive_result
@@ -28,6 +29,15 @@ LIGHTS = {
     "alert": ("red", True),  # 发现异常：红闪
     "stop": ("red", False),  # 停机：红常亮
     "idle": (None, False),  # 未检测：不亮灯
+}
+
+# phase → 协议三态（learning / detecting / idle）
+PHASE_STATUS = {
+    "running": "detecting",
+    "alert": "detecting",
+    "collecting": "learning",
+    "stop": "idle",
+    "idle": "idle",
 }
 
 
@@ -45,7 +55,7 @@ class Dispatcher:
         pins = config["gpio"]
         self.alarm_pin = pins["alarm_pin"]
         data_dir = config.resolve(config["paths"]["data_dir"])
-        self.halt_dir = data_dir / "anomaly" / "停机"
+        self.stop_dir = data_dir / "anomaly" / "停机"
         self.false_dir = data_dir / "anomaly" / "误报"
 
         self.phase = "idle"
@@ -61,7 +71,7 @@ class Dispatcher:
             self.phase = "running" if self.worker.task_name else "idle"
 
     def _sync_state(self):
-        """phase 变化时打 [状态] 日志并驱动灯光。"""
+        """phase 变化时打 [状态] 日志、驱动灯光并上报服务器。"""
         if self.phase == self.last_phase:
             return
         # 异常结论的分数并入状态行，避免同一次检出打两条日志
@@ -79,6 +89,7 @@ class Dispatcher:
         color, blink = LIGHTS[self.phase]
         gpio.set_color(color)
         gpio.set_blink(blink)
+        uplink.post_status(self.config, PHASE_STATUS[self.phase])
 
     def step(self):
         now = time.monotonic()
@@ -120,7 +131,7 @@ class Dispatcher:
             if self.phase == "stop":
                 return
             if self.anomaly is not None:
-                archive_result(self.anomaly, self.halt_dir)
+                archive_result(self.anomaly, self.stop_dir)
                 self.anomaly = None
             self.worker.switch(None)
             if self.phase == "collecting":

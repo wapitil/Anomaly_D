@@ -1,7 +1,7 @@
 """采集任务：按趟采集正常布面图片，供 GPU 侧重新训练 EfficientAD。
 
 板端不再建立 normal bank。采集结果落到 data/normal/<时间戳>/，
-并写 manifest.json 记录相机预设、帧数和配置快照，方便回到开发机训练。
+并写 manifest.json 记录曝光参数、帧数和配置快照，方便回到开发机训练。
 """
 
 import json

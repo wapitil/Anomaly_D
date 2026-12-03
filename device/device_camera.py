@@ -29,7 +29,7 @@ import threading
 import time
 from collections import deque
 
-LOG = logging.getLogger("camera")
+logger = logging.getLogger(__name__)
 
 JPEG_START = b"\xff\xd8"
 JPEG_END = b"\xff\xd9"
@@ -374,7 +374,7 @@ CONTROL_ORDER = ("auto_exposure", "exposure_time_absolute", "gain")
 
 
 def apply_camera_controls(device, controls):
-    """把预设写进相机，返回 (写入值, 问题列表)。
+    """把曝光参数写进相机，返回 (写入值, 问题列表)。
 
     复用本模块的量程解析和读回校验；读不回的控制项不算生效。
     """
@@ -396,7 +396,7 @@ def apply_camera_controls(device, controls):
         else:
             written[name] = value
     if issues:
-        LOG.warning("相机参数写入问题: %s", "; ".join(issues))
+        logger.warning("相机参数写入问题: %s", "; ".join(issues))
     return written, issues
 
 
@@ -420,5 +420,5 @@ def open_camera(config):
         int(camera_cfg["fps"]),
         prepare=prepare,
     )
-    LOG.debug("相机已打开，设备=%s", camera_cfg["device"])
+    logger.debug("相机已打开，设备=%s", camera_cfg["device"])
     return stream
