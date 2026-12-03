@@ -6,6 +6,8 @@ stop_stream，避免空闲期空转 BPU。串行模式下这些调用都是空�
 
 import logging
 
+import uplink
+
 from task_detection.base import Task
 from task_detection.detector import EfficientADDetector
 
@@ -52,6 +54,10 @@ class InspectTask(Task):
         if result["score"] > result["threshold"]:
             self.detector.stop_stream()
             self.detector.save_pending(result, self.pending_dir)
+            uplink.post(
+                self.config, "anomaly",
+                image=result["files"][0], score=result["score"],
+            )
             self.paused = True
             logger.debug(
                 "检测到异常: score=%.6f threshold=%.2f raw=%.6f peak=%s box=%s "

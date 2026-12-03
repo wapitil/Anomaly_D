@@ -1,7 +1,6 @@
 """配置加载与路径解析。
 
-生产参数全部集中在 config/pipeline.json；灯光/曝光通过 preset 切换，
-可以用环境变量 ANOMALY_PRESET 或命令行 --preset 覆盖，不需要改代码。
+生产参数全部集中在 config/pipeline.json。
 """
 
 import json
@@ -40,6 +39,11 @@ REQUIRED_KEYS = {
     "gpio": ("learn_pin", "start_pin", "stop_pin", "alarm_pin"),
     "paths": ("data_dir",),
     "timing": ("tick", "beat", "frame_interval"),
+    "server": (
+        "base_url", "register_path", "report_path", "command_path",
+        "machine_field", "kind_field", "image_field", "cmd_field",
+        "timeout", "poll_interval",
+    ),
 }
 
 

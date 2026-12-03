@@ -11,6 +11,7 @@ dependencies = [
     "onnx>=1.23.2",
     "onnxsim>=0.7.3",
     "opencv-python>=5.0.0.93",
+    "requests>=2.34.2",
     "uvicorn>=0.38.0",
 ]
 [tool.uv]

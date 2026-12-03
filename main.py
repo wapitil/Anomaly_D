@@ -1,20 +1,20 @@
 """板端生产入口：装配配置、GPIO、推理线程和调度器。
 
     python3 main.py
-    python3 main.py --preset lights_on     # 临时切换相机参数预设
     python3 main.py --config config/pipeline.json
 
-参数都在 config/pipeline.json；灯光/曝光用 preset 表示，可直接编辑该文件新增预设。
+参数都在 config/pipeline.json。
 """
 
 import argparse
 import logging
 import logging.handlers
-import os
 import sys
 import threading
 from pathlib import Path
 from queue import Queue
+
+import uplink
 
 from config import load_config
 from device import device_gpio as gpio
@@ -50,7 +50,6 @@ def setup_logging(root: Path):
 def parse_args():
     parser = argparse.ArgumentParser(description="EfficientAD 布面检测生产入口")
     parser.add_argument("--config", type=Path, default=None, help="配置文件路径")
-    parser.add_argument("--preset", type=str, default=None, help="相机参数预设名")
     return parser.parse_args()
 
 
@@ -62,8 +61,6 @@ def main():
     args = parse_args()
     setup_logging(ROOT)
 
-    if args.preset:
-        os.environ["ANOMALY_PRESET"] = args.preset
     config = load_config(args.config)
     logger.info("版本: %s", read_version(ROOT))
     logger.info("配置已加载: %s", config.path)
@@ -83,6 +80,11 @@ def main():
         daemon=True,
     ).start()
     logger.info("GPIO 监听已启动（出发位 / 停车位 / 学习按钮）")
+
+    threading.Thread(
+        target=uplink.poll, args=(config, events), daemon=True
+    ).start()
+    logger.info("服务器轮询已启动")
 
     worker.switch("inspect")  # 默认进入检测模式
     try:
