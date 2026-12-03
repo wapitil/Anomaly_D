@@ -25,7 +25,6 @@ class CollectTask(Task):
         self.data_dir = config.resolve(config["paths"]["data_dir"])
         self.batch_dir = None
         self.stream = None
-        self.preset = None
         self.last_sequence = 0
         self.trip = 0
         self.trip_active = False
@@ -36,7 +35,7 @@ class CollectTask(Task):
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         self.batch_dir = self.data_dir / "normal" / stamp
         self.batch_dir.mkdir(parents=True, exist_ok=False)
-        self.stream, self.preset = open_camera(self.config)
+        self.stream = open_camera(self.config)
         logger.info("采集任务已就绪: %s，等待车离开出发位", self.batch_dir)
         return True
 
@@ -79,7 +78,6 @@ class CollectTask(Task):
     def finish(self):
         manifest = {
             "created_at": datetime.now().isoformat(timespec="seconds"),
-            "camera_preset": self.preset,
             "trips": self.total_trips,
             "frames": self.count,
             "config": self.config.data,

@@ -55,7 +55,6 @@ class EfficientADDetector:
         self.bpu = None
         self.constants = None
         self.stream = None
-        self.preset = None
         self.last_sequence = 0
         self._pipeline = None
 
@@ -63,12 +62,11 @@ class EfficientADDetector:
         self.bpu = EfficientADBpu(self.model_path, bpu_cores=self.bpu_cores)
         self.bpu.open()
         self.constants = load_constants(self.constants_path)
-        self.stream, self.preset = open_camera(self.config)
+        self.stream = open_camera(self.config)
         logger.info(
-            "EfficientAD 已就绪: model=%s threshold=%.3f preset=%s 流水线=%s",
+            "EfficientAD 已就绪: model=%s threshold=%.3f 流水线=%s",
             self.model_path.name,
             self.threshold,
-            self.preset,
             "开" if self.pipeline_enabled else "关",
         )
 

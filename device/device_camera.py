@@ -23,7 +23,6 @@ buffer 数量用 4（不是 1）：实测 1080p MJPG 下 buffer=4 可稳定 60fp
 """
 
 import logging
-import os
 import re
 import subprocess
 import threading
@@ -437,17 +436,7 @@ CONTROL_ORDER = (
 )
 
 
-def active_preset(config):
-    """返回 (名称, 控制项字典)；环境变量优先于配置文件。"""
-    camera_cfg = config["camera"]
-    name = os.environ.get("ANOMALY_PRESET") or camera_cfg.get("preset")
-    presets = camera_cfg.get("presets", {})
-    if name not in presets:
-        raise KeyError(f"unknown camera preset: {name}; available: {sorted(presets)}")
-    return name, presets[name]
-
-
-def apply_camera_preset(device, controls):
+def apply_camera_controls(device, controls):
     """把预设写进相机，返回 (写入值, 问题列表)。
 
     复用 camera.py 的量程解析和读回校验；读不回的控制项不算生效。
@@ -470,17 +459,17 @@ def apply_camera_preset(device, controls):
         else:
             written[name] = value
     if issues:
-        LOG.warning("相机预设写入问题: %s", "; ".join(issues))
+        LOG.warning("相机参数写入问题: %s", "; ".join(issues))
     return written, issues
 
 
 def open_camera(config):
     """按配置打开 MJPG 流；控制项在起流前写入。"""
     camera_cfg = config["camera"]
-    name, controls = active_preset(config)
+    controls = camera_cfg.get("controls", {})
 
     def prepare():
-        apply_camera_preset(camera_cfg["device"], controls)
+        apply_camera_controls(camera_cfg["device"], controls)
 
     stream = camera.RawMjpegStream(
         str(camera_cfg["device"]),
@@ -494,5 +483,5 @@ def open_camera(config):
         int(camera_cfg["fps"]),
         prepare=prepare,
     )
-    LOG.info("相机已打开，预设=%s，设备=%s", name, camera_cfg["device"])
-    return stream, name
+    LOG.info("相机已打开，设备=%s", camera_cfg["device"])
+    return stream
