@@ -56,7 +56,7 @@ def setup(pins):
         for pin in _light_pins.values():
             gpio.setup(pin, gpio.OUT, initial=gpio.HIGH)
 
-    logger.info(
+    logger.debug(
         "GPIO 就绪：学习=%s 出发=%s 停车=%s 报警=%s 灯=%s",
         pins["learn_pin"],
         pins["start_pin"],

@@ -13,7 +13,6 @@ import logging
 import queue
 import threading
 import time
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -63,7 +62,7 @@ class EfficientADDetector:
         self.bpu.open()
         self.constants = load_constants(self.constants_path)
         self.stream = open_camera(self.config)
-        logger.info(
+        logger.debug(
             "EfficientAD 已就绪: model=%s threshold=%.3f 流水线=%s",
             self.model_path.name,
             self.threshold,
@@ -75,14 +74,14 @@ class EfficientADDetector:
         """开始流水处理（重复调用无副作用）；串行模式下不做任何事。"""
         if self._pipeline is None and self.pipeline_enabled:
             self._pipeline = _Pipeline(self)
-            logger.info("检测流水线已启动")
+            logger.debug("检测流水线已启动")
 
     def stop_stream(self):
         """暂停流水处理并丢弃在途帧；串行模式下不做任何事。"""
         if self._pipeline is not None:
             self._pipeline.stop()
             self._pipeline = None
-            logger.info("检测流水线已停止")
+            logger.debug("检测流水线已停止")
 
     def detect(self):
         if self.bpu is None or self.bpu.model is None or self.stream is None:
@@ -146,7 +145,7 @@ class EfficientADDetector:
             self.stream.stop()
             self.stream = None
             self.bpu = None
-            logger.info("相机已释放")
+            logger.debug("相机已释放")
 
 
 class _Pipeline:

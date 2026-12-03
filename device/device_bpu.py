@@ -106,7 +106,7 @@ class EfficientADBpu:
                 logger.debug("BPU 调度核心: %s", self.bpu_cores)
             except Exception as exc:
                 logger.warning("设置 BPU 调度核心失败，按运行时默认调度: %s", exc)
-        logger.info("BPU 模型已加载: %s 输出=%s", self.model_path.name, self.output_names)
+        logger.debug("BPU 模型已加载: %s 输出=%s", self.model_path.name, self.output_names)
 
     def infer(self, nv12):
         """packed NV12 → [teacher, student, autoencoder] 三个 (1, C, 82, 152)。"""

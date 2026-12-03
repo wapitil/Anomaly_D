@@ -7,7 +7,6 @@
 import json
 import logging
 from datetime import datetime
-from pathlib import Path
 
 from device.device_camera import open_camera
 from task_detection.base import Task
@@ -36,7 +35,7 @@ class CollectTask(Task):
         self.batch_dir = self.data_dir / "normal" / stamp
         self.batch_dir.mkdir(parents=True, exist_ok=False)
         self.stream = open_camera(self.config)
-        logger.info("采集任务已就绪: %s，等待车离开出发位", self.batch_dir)
+        logger.debug("采集任务已就绪: %s，等待车离开出发位", self.batch_dir)
         return True
 
     def on_event(self, event):
@@ -91,4 +90,4 @@ class CollectTask(Task):
         if self.stream is not None:
             self.stream.stop()
             self.stream = None
-            logger.info("采集相机已释放")
+            logger.debug("采集相机已释放")

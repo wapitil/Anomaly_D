@@ -26,23 +26,26 @@ logger = logging.getLogger(__name__)
 
 
 def setup_logging(root: Path):
-    """控制台与 logs/ 文件双输出；文件按天轮转，保留 10 天。
+    """控制台只显示主线（INFO+），文件记录全部细节（DEBUG+）。
 
-    排障需要细节时把这里的 INFO 改成 DEBUG 一行即可（GPIO 原始触发、
-    复机路径等细节日志已降为 DEBUG 级，默认不显示）。
+    文件按天轮转保留 10 天；控制台过滤掉装配细节与心跳，可用
+    logging.getLogger().setLevel(logging.DEBUG) 临时放开。
     """
     root.joinpath("logs").mkdir(exist_ok=True)
     fmt = logging.Formatter(
-        "%(asctime)s %(levelname)s [%(name)s] %(message)s", "%Y-%m-%d %H:%M:%S"
+        "%(asctime)s %(levelname)s [%(name)s] %(message)s", "%H:%M:%S"
     )
     console = logging.StreamHandler()
+    console.setLevel(logging.INFO)
     console.setFormatter(fmt)
     file_handler = logging.handlers.TimedRotatingFileHandler(
         root / "logs" / "run.log", when="midnight", backupCount=10, encoding="utf-8"
     )
+    file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(fmt)
     root_logger = logging.getLogger()
-    root_logger.setLevel(logging.INFO)
+    root_logger.setLevel(logging.DEBUG)
+    logging.getLogger("urllib3").setLevel(logging.WARNING)
     root_logger.addHandler(console)
     root_logger.addHandler(file_handler)
 
@@ -62,8 +65,8 @@ def main():
     setup_logging(ROOT)
 
     config = load_config(args.config)
-    logger.info("版本: %s", read_version(ROOT))
-    logger.info("配置已加载: %s", config.path)
+    logger.debug("版本: %s", read_version(ROOT))
+    logger.debug("配置已加载: %s", config.path)
 
     events = Queue()
     worker = InferWorker(config, ROOT)
@@ -79,12 +82,12 @@ def main():
         args=(events, pins["learn_pin"]),
         daemon=True,
     ).start()
-    logger.info("GPIO 监听已启动（出发位 / 停车位 / 学习按钮）")
+    logger.debug("GPIO 监听已启动（出发位 / 停车位 / 学习按钮）")
 
     threading.Thread(
         target=uplink.poll, args=(config, events), daemon=True
     ).start()
-    logger.info("服务器轮询已启动")
+    logger.debug("服务器轮询已启动")
 
     worker.switch("inspect")  # 默认进入检测模式
     try:

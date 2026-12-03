@@ -52,7 +52,7 @@ class InferWorker(threading.Thread):
 
     # ---- 线程主体 ----
     def run(self):
-        logger.info("推理线程已启动")
+        logger.debug("推理线程已启动")
         while True:
             command, payload = self._next_command()
             if command == "shutdown":
@@ -71,7 +71,7 @@ class InferWorker(threading.Thread):
                 logger.exception("推理线程异常，线程退出")
                 self._fail(exc)
                 break
-        logger.info("推理线程已退出")
+        logger.debug("推理线程已退出")
 
     def _next_command(self):
         try:
@@ -81,9 +81,10 @@ class InferWorker(threading.Thread):
 
     # ---- 指令处理 ----
     def _switch(self, name):
+        old = self.task_name
         self._close_task()
         if name is None:
-            logger.debug("任务已关闭，返回未检测")
+            logger.info("-------- [任务] %s → 未检测 --------", old or "未检测")
             return
 
         try:
@@ -101,11 +102,11 @@ class InferWorker(threading.Thread):
         self.task_name = task.name
         self.task_kind = name
         self.next_tick = time.monotonic()
-        logger.info("已切换到 %s 任务", task.name)
+        logger.info("-------- [任务] %s → %s --------", old or "未检测", task.name)
 
     def _forward_event(self, event):
         if self.task is None:
-            logger.info("收到位置事件但没有活动任务，忽略: %s", event)
+            logger.debug("收到位置事件但没有活动任务，忽略: %s", event)
             return
         try:
             done = self.task.on_event(event)
@@ -140,7 +141,7 @@ class InferWorker(threading.Thread):
             self.task = None
             self.task_name = None
             self.task_kind = None
-            logger.info("当前任务已关闭，相机/BPU 已释放")
+            logger.debug("当前任务已关闭，相机/BPU 已释放")
 
     def _fail(self, exc):
         self._close_task()

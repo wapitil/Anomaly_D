@@ -76,7 +76,7 @@ def _ensure_machine_id(config):
         mid = cache.read_text().strip()
         if mid:
             config.data["server"]["machine_id"] = mid
-            logger.info("[网络] 读取已绑定机台号: %s", mid)
+            logger.debug("[网络] 读取已绑定机台号: %s", mid)
             return mid
     while True:
         mid = _register(config)
@@ -86,7 +86,7 @@ def _ensure_machine_id(config):
             cache.write_text(mid)
             logger.info("[网络] 前端已绑定机台号: %s", mid)
             return mid
-        logger.info("[网络] 等待前端绑定机台号（MAC=%s IP=%s）", _mac(), _ip(config))
+        logger.debug("[网络] 等待前端绑定机台号（MAC=%s IP=%s）", _mac(), _ip(config))
         time.sleep(float(server["poll_interval"]))
 
 

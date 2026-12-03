@@ -189,4 +189,4 @@ class Dispatcher:
     # ---- 4. 心跳 ----
     def _beat(self, now):
         self.last_beat = now
-        logger.info("[心跳] %s", self.phase)
+        logger.debug("[心跳] %s", self.phase)
