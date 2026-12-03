@@ -7,16 +7,7 @@
     "controls": {
       "auto_exposure": 1,
       "exposure_time_absolute": 20,
-      "gain": 100,
-      "brightness": 0,
-      "contrast": 2,
-      "saturation": 43,
-      "hue": 0,
-      "gamma": 108,
-      "sharpness": 5,
-      "white_balance_automatic": 1,
-      "power_line_frequency": 1,
-      "backlight_compensation": 0
+      "gain": 100
     }
   },
   "gpio": {
@@ -56,14 +47,11 @@
     "data_dir": "data"
   },
   "server": {
-    "base_url": "http://192.168.1.99:8000",
-    "report_path": "/api/defect",
-    "command_path": "/api/command",
-    "register_path": "/api/register",
-    "machine_field": "machine_id",
-    "kind_field": "kind",
-    "image_field": "image",
-    "cmd_field": "cmd",
+    "base_url": "http://192.168.1.99:5180",
+    "register_path": "/api/v1/weaving/register",
+    "status_path": "/api/v1/weaving/status",
+    "report_path": "/api/v1/weaving/alarms",
+    "command_path": "/api/v1/weaving/command",
     "timeout": 3,
     "poll_interval": 1.0
   }

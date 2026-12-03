@@ -40,9 +40,8 @@ REQUIRED_KEYS = {
     "paths": ("data_dir",),
     "timing": ("tick", "beat", "frame_interval"),
     "server": (
-        "base_url", "register_path", "report_path", "command_path",
-        "machine_field", "kind_field", "image_field", "cmd_field",
-        "timeout", "poll_interval",
+        "base_url", "register_path", "status_path", "report_path",
+        "command_path", "timeout", "poll_interval",
     ),
 }
 

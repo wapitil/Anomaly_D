@@ -370,13 +370,7 @@ class RawMjpegStream:
 # ---------------- 相机控制项写入 ----------------
 
 # 必须先写曝光模式，再写曝光时间和增益
-CONTROL_ORDER = (
-    "auto_exposure",
-    "exposure_time_absolute",
-    "gain",
-    "white_balance_automatic",
-    "power_line_frequency",
-)
+CONTROL_ORDER = ("auto_exposure", "exposure_time_absolute", "gain")
 
 
 def apply_camera_controls(device, controls):

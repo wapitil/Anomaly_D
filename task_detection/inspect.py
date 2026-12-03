@@ -54,10 +54,7 @@ class InspectTask(Task):
         if result["score"] > result["threshold"]:
             self.detector.stop_stream()
             self.detector.save_pending(result, self.pending_dir)
-            uplink.post(
-                self.config, "anomaly",
-                image=result["files"][0], score=result["score"],
-            )
+            uplink.post_alarm(self.config, result["files"][0])
             self.paused = True
             logger.debug(
                 "检测到异常: score=%.6f threshold=%.2f raw=%.6f peak=%s box=%s "

@@ -68,6 +68,13 @@ def main():
     logger.debug("版本: %s", read_version(ROOT))
     logger.debug("配置已加载: %s", config.path)
 
+    # 绑定是第一步：绑不上就停在这里，不装配检测、不开始检测
+    try:
+        uplink.ensure_bound(config)
+    except KeyboardInterrupt:
+        logger.info("收到 Ctrl-C，退出（尚未开始检测）")
+        return
+
     events = Queue()
     worker = InferWorker(config, ROOT)
     dispatcher = Dispatcher(worker, events, config, ROOT)
