@@ -51,14 +51,19 @@ def to_score(raw_max, constants):
 
 
 def apply_mask(anomaly_map, mask):
-    """把四角和最外圈压到全图最低值，避免支架/边缘引发误报。"""
+    """将不参与检测的区域压到全图最低值。"""
     height = int(mask.get("corner_height", 0))
     width = int(mask.get("corner_width", 0))
     border = int(mask.get("border", 0))
-    if not (height and width or border):
+    keep_top = int(mask.get("keep_top", 0))
+    if keep_top and not 0 < keep_top <= anomaly_map.shape[0]:
+        raise ValueError("mask.keep_top 必须在异常图高度范围内")
+    if not (height and width or border or keep_top):
         return anomaly_map
     out = anomaly_map.copy()
     floor = float(out.min())
+    if keep_top:
+        out[keep_top:, :] = floor
     if height and width:
         out[:height, :width] = floor
         out[:height, -width:] = floor
