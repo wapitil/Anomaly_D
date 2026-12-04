@@ -30,7 +30,8 @@
     "mask": {
       "corner_height": 0,
       "corner_width": 0,
-      "border": 0,
+      "border": 20,
+      "top_rows": 60,
       "keep_top": 160
     },
     "pipeline": true

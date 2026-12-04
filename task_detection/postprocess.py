@@ -55,15 +55,18 @@ def apply_mask(anomaly_map, mask):
     height = int(mask.get("corner_height", 0))
     width = int(mask.get("corner_width", 0))
     border = int(mask.get("border", 0))
+    top_rows = int(mask.get("top_rows", 0))
     keep_top = int(mask.get("keep_top", 0))
     if keep_top and not 0 < keep_top <= anomaly_map.shape[0]:
         raise ValueError("mask.keep_top 必须在异常图高度范围内")
-    if not (height and width or border or keep_top):
+    if not (height and width or border or top_rows or keep_top):
         return anomaly_map
     out = anomaly_map.copy()
     floor = float(out.min())
     if keep_top:
         out[keep_top:, :] = floor
+    if top_rows:
+        out[:top_rows, :] = floor
     if height and width:
         out[:height, :width] = floor
         out[:height, -width:] = floor
