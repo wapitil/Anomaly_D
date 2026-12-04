@@ -54,8 +54,10 @@ class InspectTask(Task):
         if result["score"] > result["threshold"]:
             self.detector.stop_stream()
             self.detector.save_pending(result, self.pending_dir)
-            # 上传仅含检测框和分数的结果图。
-            uplink.post_alarm(self.config, result["files"][1])
+            # 上传原图与异常区域图组成的二联图。
+            uplink.post_alarm(
+                self.config, result["files"][1], result["captured_at"]
+            )
             self.paused = True
             return result
         return None
