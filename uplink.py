@@ -114,11 +114,16 @@ def post_alarm(config, image, captured_at=None):
             timeout=server["timeout"],
         )
         ok = 200 <= resp.status_code < 300
-        if not ok:
-            logger.warning("[上报] 服务器返回 %s", resp.status_code)
+        if ok:
+            logger.info("[上报] 异常图片已提交: %s", Path(image).name)
+        else:
+            logger.warning(
+                "[上报] 异常图片提交失败: HTTP %s %s",
+                resp.status_code, resp.text[:200],
+            )
         return ok
     except (requests.RequestException, OSError) as exc:
-        logger.warning("[上报] 失败: %s", exc)
+        logger.warning("[上报] 异常图片提交失败：%s", exc)
         return False
     finally:
         if stream is not None:
@@ -135,11 +140,14 @@ def post_status(config, status):
             timeout=server["timeout"],
         )
         if not 200 <= resp.status_code < 300:
-            logger.warning("[状态] 服务器返回 %s", resp.status_code)
+            logger.warning(
+                "[状态] 上报 %s 失败: HTTP %s %s",
+                status, resp.status_code, resp.text[:200],
+            )
             return False
         return True
     except requests.RequestException as exc:
-        logger.warning("[状态] 请求失败: %s", exc)
+        logger.warning("[状态] 上报失败：%s", exc)
         return False
 
 

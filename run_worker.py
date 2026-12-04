@@ -68,7 +68,7 @@ class InferWorker(threading.Thread):
                 self._tick_if_due()
             except Exception as exc:
                 # 最后防线：连命令处理都兜不住时报一次 task_error 再退出线程
-                logger.exception("推理线程异常，线程退出")
+                logger.exception("[任务] 推理线程异常，线程退出")
                 self._fail(exc)
                 break
         logger.debug("推理线程已退出")
@@ -81,17 +81,19 @@ class InferWorker(threading.Thread):
 
     # ---- 指令处理 ----
     def _switch(self, name):
+        if name is not None and name == self.task_kind and self.task is not None:
+            return
         old = self.task_name
         self._close_task()
         if name is None:
-            logger.info("-------- [任务] %s → 未检测 --------", old or "未检测")
+            logger.info("[任务] %s → 未检测", old or "未检测")
             return
 
         try:
             task = TASKS[name](self.config, self.root)
             opened = task.build()
         except Exception as exc:
-            logger.exception("%s 任务启动失败", name)
+            logger.exception("[任务] %s 启动失败", name)
             self._set_note("task_error", f"启动失败（相机/BPU 加载不出来）: {exc}")
             return
         if not opened:
@@ -102,7 +104,7 @@ class InferWorker(threading.Thread):
         self.task_name = task.name
         self.task_kind = name
         self.next_tick = time.monotonic()
-        logger.info("-------- [任务] %s → %s --------", old or "未检测", task.name)
+        logger.info("[任务] %s → %s", old or "未检测", task.name)
 
     def _forward_event(self, event):
         if self.task is None:
@@ -129,7 +131,7 @@ class InferWorker(threading.Thread):
             try:
                 task.finish()
             except Exception as exc:
-                logger.exception("采集收尾失败")
+                logger.exception("[采集] 收尾失败")
                 self._set_note("task_error", f"采集收尾失败: {exc}")
             else:
                 self._set_note("collect_done", None)
@@ -158,7 +160,7 @@ class InferWorker(threading.Thread):
         try:
             result = task.decide()
         except Exception as exc:
-            logger.exception("任务执行异常，当前流程已停止")
+            logger.exception("[任务] 执行异常，当前流程已停止")
             self._fail(exc)
             return
 

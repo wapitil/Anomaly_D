@@ -192,7 +192,7 @@ class _Pipeline:
         for thread in self.threads:
             thread.join(timeout=3.0)
         if any(thread.is_alive() for thread in self.threads):
-            logger.warning("流水线线程未在 3 秒内退出，随 daemon 标志回收")
+            logger.warning("[检测] 流水线线程未在 3 秒内退出，等待进程退出时回收")
 
     # ---- 内部 ----
     def _fail(self, exc):
@@ -241,7 +241,7 @@ class _Pipeline:
                 prep_ms = (time.perf_counter() - start) * 1000
                 self._put_newest(self.prep_q, (sequence, jpeg, bgr, nv12, prep_ms))
         except Exception as exc:
-            logger.exception("流水线 prep 线程异常")
+            logger.exception("[检测] 流水线 prep 线程异常")
             self._fail(exc)
 
     def _bpu_loop(self):
@@ -257,7 +257,7 @@ class _Pipeline:
                     self.post_in, (sequence, jpeg, bgr, features, prep_ms, infer_ms)
                 )
         except Exception as exc:
-            logger.exception("流水线 bpu 线程异常")
+            logger.exception("[检测] 流水线 bpu 线程异常")
             self._fail(exc)
 
     def _post_loop(self):
@@ -274,5 +274,5 @@ class _Pipeline:
                 )
                 self._put_paced(self.result_q, result)
         except Exception as exc:
-            logger.exception("流水线 post 线程异常")
+            logger.exception("[检测] 流水线 post 线程异常")
             self._fail(exc)

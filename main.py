@@ -27,21 +27,23 @@ logger = logging.getLogger(__name__)
 def setup_logging(root: Path):
     """控制台只显示主线（INFO+），文件记录全部细节（DEBUG+）。
 
-    文件按天轮转保留 10 天；控制台过滤掉装配细节与心跳，可用
-    logging.getLogger().setLevel(logging.DEBUG) 临时放开。
+    文件按天轮转保留 10 天；控制台过滤装配细节。
     """
     root.joinpath("logs").mkdir(exist_ok=True)
-    fmt = logging.Formatter(
-        "%(asctime)s %(levelname)s [%(name)s] %(message)s", "%H:%M:%S"
+    console_fmt = logging.Formatter(
+        "%(asctime)s %(levelname)-7s %(message)s", "%H:%M:%S"
+    )
+    file_fmt = logging.Formatter(
+        "%(asctime)s %(levelname)-7s [%(name)s] %(message)s", "%H:%M:%S"
     )
     console = logging.StreamHandler()
     console.setLevel(logging.INFO)
-    console.setFormatter(fmt)
+    console.setFormatter(console_fmt)
     file_handler = logging.handlers.TimedRotatingFileHandler(
         root / "logs" / "run.log", when="midnight", backupCount=10, encoding="utf-8"
     )
     file_handler.setLevel(logging.DEBUG)
-    file_handler.setFormatter(fmt)
+    file_handler.setFormatter(file_fmt)
     root_logger = logging.getLogger()
     root_logger.setLevel(logging.DEBUG)
     logging.getLogger("urllib3").setLevel(logging.WARNING)
@@ -70,7 +72,7 @@ def main():
     try:
         uplink.ensure_bound(config)
     except KeyboardInterrupt:
-        logger.info("收到 Ctrl-C，退出（尚未开始检测）")
+        logger.info("[系统] 已退出（尚未开始检测）")
         return
 
     events = Queue()
@@ -98,12 +100,12 @@ def main():
     try:
         dispatcher.run()
     except KeyboardInterrupt:
-        logger.info("收到 Ctrl-C，开始收尾")
+        logger.info("[系统] 收到 Ctrl-C，正在退出")
     finally:
         dispatcher.close()
         gpio.alarm_off(pins["alarm_pin"])
         gpio.cleanup()
-        logger.info("已退出")
+        logger.info("[系统] 已退出")
 
 
 if __name__ == "__main__":

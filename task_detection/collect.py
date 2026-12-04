@@ -84,7 +84,7 @@ class CollectTask(Task):
         (self.batch_dir / "manifest.json").write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        logger.info("[采集] 完成，共 %d 帧，清单: %s", self.count, self.batch_dir / "manifest.json")
+        logger.info("[采集] 完成，共 %d 帧，清单：%s", self.count, self.batch_dir / "manifest.json")
 
     def close(self):
         if self.stream is not None:

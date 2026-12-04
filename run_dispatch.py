@@ -1,4 +1,4 @@
-"""调度主循环：固定 tick，事件 -> 通知 -> 结论 -> 状态同步 -> 心跳。
+"""调度主循环：固定 tick，事件 -> 通知 -> 结论 -> 状态同步。
 
 phase 是唯一状态源，五档（英文标识，注释为中文）：
 - running    检测中：检测任务在跑，逐帧出结论
@@ -51,7 +51,6 @@ class Dispatcher:
 
         timing = config.get("timing", {})
         self.tick = float(timing.get("tick", 0.1))
-        self.beat = float(timing.get("beat", 5.0))
 
         pins = config["gpio"]
         self.alarm_pin = pins["alarm_pin"]
@@ -64,7 +63,6 @@ class Dispatcher:
         self.anomaly = None
         self.seen_result_at = 0.0
         self.seen_note_at = 0.0
-        self.last_beat = 0.0
 
         self.status_queue = queue.Queue()
         threading.Thread(
@@ -98,18 +96,15 @@ class Dispatcher:
         self.status_queue.put(PHASE_STATUS[self.phase])
 
     def step(self):
-        now = time.monotonic()
         self._drain_events()
         self._read_notes()
         self._read_result()
         self._sync_phase()
         self._sync_state()
         gpio.tick_lights()
-        if now - self.last_beat >= self.beat:
-            self._beat(now)
 
     def run(self):
-        logger.info("主循环开始，Ctrl-C 退出")
+        logger.info("[系统] 主循环已启动，Ctrl-C 退出")
         next_at = time.monotonic()
         while True:
             self.step()
@@ -141,14 +136,14 @@ class Dispatcher:
                 self.anomaly = None
             self.worker.switch(None)
             if self.phase == "collecting":
-                logger.warning("采集已被停机命令中止，需要重新发起")
+                logger.warning("[采集] 停机中止采集，需重新发起")
             gpio.alarm_on(self.alarm_pin)
             self.phase = "stop"
             return
 
         if event == "复机":
             if self.phase == "collecting":
-                logger.warning("采集中收到复机命令，忽略")
+                logger.warning("[采集] 忽略复机命令（正在采集）")
                 return
             if self.anomaly is not None:
                 archive_result(self.anomaly, self.false_dir)
@@ -169,7 +164,7 @@ class Dispatcher:
 
         if event == "学习请求":
             if self.phase != "running":
-                logger.warning("当前状态 %s，忽略采集请求", self.phase)
+                logger.warning("[采集] 忽略采集请求（状态：%s）", self.phase)
                 return
             self.worker.switch("collect")
             self.phase = "collecting"
@@ -189,7 +184,7 @@ class Dispatcher:
             self.phase = "idle"
             logger.debug("正常图采集完成，回到检测")
         elif kind == "task_error":
-            logger.error("任务出错，设备回到未检测: %s", payload)
+            logger.error("[任务] 出错，回到未检测：%s", payload)
             if self.phase != "stop":
                 self.phase = "idle"
 
@@ -203,12 +198,7 @@ class Dispatcher:
         self.anomaly = self.worker.result
         self.phase = "alert"
 
-    # ---- 4. 心跳 ----
-    def _beat(self, now):
-        self.last_beat = now
-        logger.debug("[心跳] %s", self.phase)
-
-    # ---- 5. 状态上报（后台线程） ----
+    # ---- 4. 状态上报（后台线程） ----
     def _status_loop(self):
         """后台消费状态队列并上报；网络请求不阻塞主循环。"""
         while True:
@@ -216,4 +206,4 @@ class Dispatcher:
             try:
                 uplink.post_status(self.config, status)
             except Exception:
-                logger.exception("状态上报线程异常")
+                logger.exception("[状态] 上报线程异常")

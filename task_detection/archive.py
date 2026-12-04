@@ -14,30 +14,31 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
-def draw_overlay(bgr, anomaly_map, score, threshold, raw_cut, box):
-    """原图叠加异常热区、峰值点和状态文字，返回叠加图。"""
-    overlay = bgr.copy()
-    active = anomaly_map > raw_cut
-    if np.any(active):
-        peak = float(anomaly_map.max())
-        intensity = np.clip((anomaly_map - raw_cut) / max(peak - raw_cut, 1e-6), 0, 1)
-        heat = cv2.applyColorMap((intensity * 255).astype(np.uint8), cv2.COLORMAP_TURBO)
-        blended = cv2.addWeighted(bgr, 0.45, heat, 0.55, 0)
-        overlay[active] = blended[active]
-        y, x = np.unravel_index(np.argmax(anomaly_map), anomaly_map.shape)
-        cv2.circle(overlay, (int(x), int(y)), 9, (0, 0, 0), 4)
-        cv2.circle(overlay, (int(x), int(y)), 9, (255, 255, 255), 2)
+def draw_overlay(jpeg, score, box, model_size):
+    """在相机原始分辨率的图像上标注检测框和分数。"""
+    overlay = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if overlay is None:
+        raise ValueError("留证原图解码失败")
     if box:
-        cv2.rectangle(overlay, (box[0], box[1]), (box[2], box[3]), (0, 255, 255), 2)
-    status = "ANOMALY" if score > threshold else "NORMAL"
+        model_width, model_height = model_size
+        height, width = overlay.shape[:2]
+        x1, y1, x2, y2 = box
+        scaled_box = (
+            (round(x1 * width / model_width), round(y1 * height / model_height)),
+            (round(x2 * width / model_width), round(y2 * height / model_height)),
+        )
+        cv2.rectangle(overlay, *scaled_box, (0, 255, 255), 3)
+    label = f"Score: {score:.4f}"
+    (text_width, text_height), baseline = cv2.getTextSize(
+        label, cv2.FONT_HERSHEY_SIMPLEX, 0.9, 2
+    )
+    cv2.rectangle(
+        overlay, (4, 4), (12 + text_width, 12 + text_height + baseline),
+        (0, 0, 0), -1,
+    )
     cv2.putText(
-        overlay,
-        f"{status} score={score:.4f} th={threshold:.2f}",
-        (8, 24),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.6,
-        (0, 255, 255) if score > threshold else (90, 200, 95),
-        2,
+        overlay, label, (8, 8 + text_height), cv2.FONT_HERSHEY_SIMPLEX,
+        0.9, (255, 255, 255), 2,
     )
     return overlay
 
@@ -51,16 +52,12 @@ def save_pending(result, pending_dir):
     overlay_path = pending_dir / f"{stamp}_overlay.jpg"
     jpeg_path.write_bytes(result["jpeg"])
     overlay = draw_overlay(
-        result["bgr"],
-        result["anomaly_map"],
-        result["score"],
-        result["threshold"],
-        result["raw_cut"],
-        result["box"],
+        result["jpeg"], result["score"], result["box"],
+        (result["bgr"].shape[1], result["bgr"].shape[0]),
     )
     cv2.imwrite(str(overlay_path), overlay)
     result["files"] = [jpeg_path, overlay_path]
-    logger.info("异常待确认图片已保存: %s", jpeg_path)
+    logger.info("[检测] 异常图片已保存：%s", jpeg_path)
 
 
 def archive_result(result, target_dir):
@@ -75,5 +72,5 @@ def archive_result(result, target_dir):
         target = target_dir / source.name
         source.replace(target)
         moved.append(target)
-    logger.info("异常图片已归档到 %s（%d 个文件）", target_dir, len(moved))
+    logger.info("[检测] 图片已归档：%s（%d 个文件）", target_dir, len(moved))
     return moved

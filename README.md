@@ -61,7 +61,7 @@ python3 main.py --config config/pipeline.json
 | `model` | BIN 模型与 `postprocess.npz` |
 | `detect` | 阈值、resize / nv12 模式、边缘屏蔽、流水线开关 |
 | `collect` | 采集趟数与间隔 |
-| `timing` | 主循环 tick、心跳 beat、帧间隔 `frame_interval` |
+| `timing` | 主循环 tick、帧间隔 `frame_interval` |
 | `paths` | 数据根目录 |
 | `server` | `base_url` + 四个接口路径、超时、轮询间隔 |
 

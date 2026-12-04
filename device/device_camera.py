@@ -396,7 +396,7 @@ def apply_camera_controls(device, controls):
         else:
             written[name] = value
     if issues:
-        logger.warning("相机参数写入问题: %s", "; ".join(issues))
+        logger.warning("[相机] 参数写入问题：%s", "; ".join(issues))
     return written, issues
 
 

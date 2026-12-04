@@ -35,15 +35,15 @@ class InspectTask(Task):
     def on_event(self, event):
         if event == "出发":
             if self.paused:
-                logger.warning("[红外] 本趟已暂停，忽略出发，等待复机")
+                logger.warning("[检测] 本趟已暂停，忽略出发，等待复机")
                 return False
             self.detector.start_stream()
             self.trip_active = True
-            logger.info("[红外] 车已出发，开始本趟检测")
+            logger.info("[检测] 车已出发，开始本趟检测")
         elif event == "到达" and self.trip_active:
             self.trip_active = False
             self.detector.stop_stream()
-            logger.info("[红外] 车已到达，本趟检测结束")
+            logger.info("[检测] 车已到达，本趟检测结束")
         return False
 
     def active(self):
@@ -54,19 +54,9 @@ class InspectTask(Task):
         if result["score"] > result["threshold"]:
             self.detector.stop_stream()
             self.detector.save_pending(result, self.pending_dir)
-            uplink.post_alarm(self.config, result["files"][0])
+            # 上传仅含检测框和分数的结果图。
+            uplink.post_alarm(self.config, result["files"][1])
             self.paused = True
-            logger.debug(
-                "检测到异常: score=%.6f threshold=%.2f raw=%.6f peak=%s box=%s "
-                "prep=%.1fms infer=%.1fms",
-                result["score"],
-                result["threshold"],
-                result["raw_max"],
-                result["peak"],
-                result["box"],
-                result["prep_ms"],
-                result["infer_ms"],
-            )
             return result
         return None
 
