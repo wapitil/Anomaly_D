@@ -20,23 +20,34 @@ def draw_comparison(jpeg, anomaly_map, raw_cut, score):
         raise ValueError("留证原图解码失败")
 
     height, width = original.shape[:2]
-    heat_mask = cv2.resize(
-        (anomaly_map > raw_cut).astype(np.uint8),
-        (width, height),
-        interpolation=cv2.INTER_NEAREST,
-    ).astype(bool)
     marked = original.copy()
-    if np.any(heat_mask):
-        tint = np.zeros_like(marked)
-        tint[:] = (48, 48, 220)
-        blended = cv2.addWeighted(marked, 0.68, tint, 0.32, 0)
-        marked[heat_mask] = blended[heat_mask]
-        contours, _ = cv2.findContours(
-            heat_mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
-        )
-        cv2.drawContours(marked, contours, -1, (0, 0, 180), 2)
+    peak_y, peak_x = np.unravel_index(np.argmax(anomaly_map), anomaly_map.shape)
+    peak = float(anomaly_map[peak_y, peak_x])
+    baseline = float(np.median(anomaly_map))
+    # 展示阈值只用于定位，不改变检测分数及报警阈值。
+    focus_cut = max(raw_cut, baseline + 0.8 * (peak - baseline))
+    localized = False
+    if peak > focus_cut:
+        active = (anomaly_map > focus_cut).astype(np.uint8)
+        _, labels, stats, _ = cv2.connectedComponentsWithStats(active, 8)
+        region = labels[peak_y, peak_x]
+        if region and stats[region, cv2.CC_STAT_AREA] <= active.size * 0.15:
+            heat_mask = cv2.resize(
+                (labels == region).astype(np.uint8),
+                (width, height),
+                interpolation=cv2.INTER_NEAREST,
+            ).astype(bool)
+            tint = np.zeros_like(marked)
+            tint[:] = (48, 48, 220)
+            blended = cv2.addWeighted(marked, 0.68, tint, 0.32, 0)
+            marked[heat_mask] = blended[heat_mask]
+            contours, _ = cv2.findContours(
+                heat_mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+            )
+            cv2.drawContours(marked, contours, -1, (0, 0, 180), 2)
+            localized = True
 
-    label = f"Score: {score:.4f}"
+    label = f"Score: {score:.4f}" if localized else f"Score: {score:.4f}  Location unclear"
     (text_width, text_height), baseline = cv2.getTextSize(
         label, cv2.FONT_HERSHEY_SIMPLEX, 0.9, 2
     )
