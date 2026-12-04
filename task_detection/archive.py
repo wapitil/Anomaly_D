@@ -21,33 +21,22 @@ def draw_comparison(jpeg, anomaly_map, raw_cut, score):
 
     height, width = original.shape[:2]
     marked = original.copy()
-    peak_y, peak_x = np.unravel_index(np.argmax(anomaly_map), anomaly_map.shape)
-    peak = float(anomaly_map[peak_y, peak_x])
+    peak = float(anomaly_map.max())
     baseline = float(np.median(anomaly_map))
-    # 展示阈值只用于定位，不改变检测分数及报警阈值。
-    focus_cut = max(raw_cut, baseline + 0.8 * (peak - baseline))
-    localized = False
-    if peak > focus_cut:
-        active = (anomaly_map > focus_cut).astype(np.uint8)
-        _, labels, stats, _ = cv2.connectedComponentsWithStats(active, 8)
-        region = labels[peak_y, peak_x]
-        if region and stats[region, cv2.CC_STAT_AREA] <= active.size * 0.15:
-            heat_mask = cv2.resize(
-                (labels == region).astype(np.uint8),
-                (width, height),
-                interpolation=cv2.INTER_NEAREST,
-            ).astype(bool)
-            tint = np.zeros_like(marked)
-            tint[:] = (48, 48, 220)
-            blended = cv2.addWeighted(marked, 0.68, tint, 0.32, 0)
-            marked[heat_mask] = blended[heat_mask]
-            contours, _ = cv2.findContours(
-                heat_mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
-            )
-            cv2.drawContours(marked, contours, -1, (0, 0, 180), 2)
-            localized = True
+    # 仅影响展示：从中等响应到峰值连续着色，弱背景保持原图。
+    if peak > raw_cut and peak > baseline:
+        relative = np.clip((anomaly_map - baseline) / (peak - baseline), 0, 1)
+        strength = np.clip((relative - 0.18) / 0.82, 0, 1)
+        strength = cv2.resize(strength, (width, height), interpolation=cv2.INTER_LINEAR)
+        strength = np.clip((strength - 0.015) / 0.985, 0, 1)
+        colors = cv2.applyColorMap(
+            (np.clip(0.34 + 0.66 * strength, 0, 1) * 255).astype(np.uint8),
+            cv2.COLORMAP_TURBO,
+        )
+        alpha = (np.minimum(strength * 2.4, 1) * 0.34)[:, :, None]
+        marked = np.rint(marked * (1 - alpha) + colors * alpha).astype(np.uint8)
 
-    label = f"Score: {score:.4f}" if localized else f"Score: {score:.4f}  Location unclear"
+    label = f"Score: {score:.4f}"
     (text_width, text_height), baseline = cv2.getTextSize(
         label, cv2.FONT_HERSHEY_SIMPLEX, 0.9, 2
     )
