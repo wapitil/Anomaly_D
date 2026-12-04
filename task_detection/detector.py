@@ -115,7 +115,8 @@ class EfficientADDetector:
 
     def _conclude(self, sequence, jpeg, bgr, features, prep_ms, infer_ms):
         """三特征 → 异常图 / 分数 / 峰值 / 画框，返回完整结论字典。"""
-        anomaly_map = apply_mask(make_map(*features, self.constants), self.mask)
+        full_map = make_map(*features, self.constants)
+        anomaly_map = apply_mask(full_map, self.mask)
         raw_cut = raw_threshold(self.constants, self.threshold)
         raw_max = float(anomaly_map.max())
         score = to_score(raw_max, self.constants)
@@ -126,6 +127,7 @@ class EfficientADDetector:
             "threshold": self.threshold,
             "raw_max": raw_max,
             "anomaly_map": anomaly_map,
+            "full_map": full_map,
             "bgr": bgr,
             "jpeg": jpeg,
             "peak": (int(x), int(y)),
