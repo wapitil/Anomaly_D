@@ -22,13 +22,18 @@ def draw_comparison(jpeg, anomaly_map, raw_cut, score):
     height, width = original.shape[:2]
     marked = original.copy()
     peak = float(anomaly_map.max())
-    baseline = float(np.median(anomaly_map))
+    # 遮罩区域为全图最低值，不参与着色基线的计算。
+    valid = anomaly_map > anomaly_map.min()
+    baseline = float(np.median(anomaly_map[valid])) if np.any(valid) else peak
     # 仅影响展示：从中等响应到峰值连续着色，弱背景保持原图。
     if peak > raw_cut and peak > baseline:
         relative = np.clip((anomaly_map - baseline) / (peak - baseline), 0, 1)
         strength = np.clip((relative - 0.18) / 0.82, 0, 1)
         strength = cv2.resize(strength, (width, height), interpolation=cv2.INTER_LINEAR)
         strength = np.clip((strength - 0.015) / 0.985, 0, 1)
+        strength *= cv2.resize(
+            valid.astype(np.uint8), (width, height), interpolation=cv2.INTER_NEAREST
+        )
         colors = cv2.applyColorMap(
             (np.clip(0.34 + 0.66 * strength, 0, 1) * 255).astype(np.uint8),
             cv2.COLORMAP_TURBO,
