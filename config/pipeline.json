@@ -46,7 +46,7 @@
     "data_dir": "data"
   },
   "server": {
-    "base_url": "http://192.168.1.99:5180",
+    "base_url": "http://192.168.1.158:5180",
     "register_path": "/api/v1/weaving/register",
     "status_path": "/api/v1/weaving/status",
     "report_path": "/api/v1/weaving/alarms",
