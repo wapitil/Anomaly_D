@@ -25,6 +25,7 @@ from task_detection.postprocess import (
     WIDTH,
     anomaly_box,
     apply_mask,
+    is_bright_spot,
     load_constants,
     make_map,
     raw_threshold,
@@ -47,6 +48,9 @@ class EfficientADDetector:
         self.resize_mode = detect_cfg.get("resize", "linear")
         self.nv12_mode = detect_cfg.get("nv12_mode", "original")
         self.mask = detect_cfg.get("mask", {})
+        bright_cfg = detect_cfg.get("bright_spot", {})
+        self.bright_delta = float(bright_cfg.get("delta", 0))
+        self.bright_radius = int(bright_cfg.get("radius", 5))
         self.pipeline_enabled = bool(detect_cfg.get("pipeline", False))
         self.bpu_cores = model_cfg.get("bpu_cores")
         if self.resize_mode not in RESIZE_MODES:
@@ -120,6 +124,16 @@ class EfficientADDetector:
         raw_max = float(anomaly_map.max())
         score = to_score(raw_max, self.constants)
         y, x = np.unravel_index(np.argmax(anomaly_map), anomaly_map.shape)
+        peak = (int(x), int(y))
+        bright, diff = is_bright_spot(bgr, peak, self.bright_delta, self.bright_radius)
+        rejected = False
+        if bright and score > self.threshold:
+            rejected = True
+            score = min(score, self.threshold)
+            logger.debug(
+                "[检测] 峰值判为亮斑忽略: peak=%s 灰度差=%.1f delta=%.1f",
+                peak, diff, self.bright_delta,
+            )
         return {
             "sequence": sequence,
             "score": score,
@@ -128,7 +142,9 @@ class EfficientADDetector:
             "anomaly_map": anomaly_map,
             "bgr": bgr,
             "jpeg": jpeg,
-            "peak": (int(x), int(y)),
+            "peak": peak,
+            "bright_rejected": rejected,
+            "bright_diff": round(diff, 1),
             "box": anomaly_box(anomaly_map, raw_cut),
             "raw_cut": raw_cut,
             "prep_ms": prep_ms,

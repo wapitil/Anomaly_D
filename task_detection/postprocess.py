@@ -72,6 +72,25 @@ def apply_mask(anomaly_map, mask):
     return out
 
 
+def is_bright_spot(bgr, peak, delta, radius):
+    """判定峰值是否为浅色亮斑（白点）：峰值邻域灰度均值减去全图中位灰度。
+
+    白点是布面上局部偏亮的粉色斑点，绝对灰度未必高，但相对整幅布面明显
+    偏亮；用全图中位作基线可自适应整体曝光。delta<=0 时关闭该判据。
+    返回 (是否白点, 灰度差)。
+    """
+    if delta <= 0:
+        return False, 0.0
+    x, y = peak
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    y0, y1 = max(0, y - radius), min(gray.shape[0], y + radius + 1)
+    x0, x1 = max(0, x - radius), min(gray.shape[1], x + radius + 1)
+    local_mean = float(gray[y0:y1, x0:x1].mean())
+    baseline = float(np.median(gray))
+    diff = local_mean - baseline
+    return diff > delta, diff
+
+
 def anomaly_box(anomaly_map, threshold):
     """异常区域最大连通域的包围盒 [x1, y1, x2, y2]，无异常返回 None。"""
     active = (anomaly_map > threshold).astype(np.uint8)

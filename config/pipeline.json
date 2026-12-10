@@ -24,13 +24,17 @@
     "constants": "models/postprocess.npz"
   },
   "detect": {
-    "threshold": 0.55,
+    "threshold": 0.9,
     "resize": "linear",
     "nv12_mode": "original",
     "mask": {
       "corner_height": 0,
       "corner_width": 0,
-      "border": 0
+      "border": 20
+    },
+    "bright_spot": {
+      "delta": 20,
+      "radius": 5
     },
     "pipeline": true
   },
