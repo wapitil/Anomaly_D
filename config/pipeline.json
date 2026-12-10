@@ -6,8 +6,8 @@
     "fps": 30,
     "controls": {
       "auto_exposure": 1,
-      "exposure_time_absolute": 20,
-      "gain": 100
+      "exposure_time_absolute": 40,
+      "gain": 20
     }
   },
   "gpio": {
