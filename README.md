@@ -116,7 +116,7 @@ python3 main.py --config config/pipeline.json
 `data/anomaly/误报/<日期>/`，并在 `data/anomaly/误报/test_mode.jsonl` 追加分数、峰值和文件路径。
 `sample_interval` 默认 1 秒，用于避免同一缺陷持续存在时重复灌入大量近似帧。
 控制台只显示启动提示、车辆出发/到达、异常保存和每 30 秒运行心跳；每趟结束汇总检测帧数、
-异常次数、保存张数和最高分。网络细节、文件路径和完整异常堆栈写入 `logs/run.log`。
+异常次数、保存张数和最高分。网络细节、文件路径和完整异常堆栈写入当天日志 `logs/YYYY-MM-DD.log`。
 
 三天结束后关闭 `detect.test_mode.enabled`。重训前先复核 `data/anomaly/误报` 目录，确认无真实缺陷后
 再作为正常样本；清单中的 `review_label` 仅表示测试期间的临时处置，不替代人工复核。
@@ -134,10 +134,10 @@ sudo systemctl enable --now anomaly-d
 查看精简运行日志：
 
 ```bash
-journalctl -u anomaly-d -f
+journalctl -u anomaly-d -f -o cat
 ```
 
-完整调试日志仍在 `logs/run.log`。更新代码后重启服务：
+完整调试日志按天写入 `logs/YYYY-MM-DD.log`，保留最近 10 天。更新代码后重启服务：
 
 ```bash
 sudo systemctl restart anomaly-d

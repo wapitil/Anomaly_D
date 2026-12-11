@@ -9,9 +9,9 @@
 import argparse
 import copy
 import logging
-import logging.handlers
 import sys
 import threading
+from datetime import date
 from pathlib import Path
 from queue import Queue
 
@@ -45,14 +45,48 @@ class WorkerConsoleFilter(logging.Filter):
 
 
 class WorkerConsoleFormatter(logging.Formatter):
-    """控制台异常只显示一行，完整堆栈保留在文件日志。"""
+    """控制台只显示消息，异常不打印完整堆栈。"""
 
     def format(self, record):
         if record.exc_info:
             record = copy.copy(record)
             record.exc_info = None
             record.exc_text = None
-        return super().format(record)
+        message = record.getMessage()
+        if record.levelno >= logging.WARNING:
+            return f"{record.levelname} {message}"
+        return message
+
+
+class DailyFileHandler(logging.FileHandler):
+    """按日期写入 logs/YYYY-MM-DD.log，保留最近 10 天。"""
+
+    def __init__(self, directory, backup_count=10):
+        self.directory = Path(directory)
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.backup_count = backup_count
+        self.day = date.today()
+        super().__init__(self._path(), mode="a", encoding="utf-8", delay=True)
+
+    def _path(self):
+        return self.directory / f"{self.day.isoformat()}.log"
+
+    def emit(self, record):
+        today = date.today()
+        if today != self.day:
+            self.close()
+            self.day = today
+            self.baseFilename = str(self._path())
+            self._open()
+            self._cleanup()
+        super().emit(record)
+
+    def _cleanup(self):
+        if self.backup_count <= 0:
+            return
+        files = sorted(self.directory.glob("????-??-??.log"))
+        for path in files[: -self.backup_count]:
+            path.unlink(missing_ok=True)
 
 
 def setup_logging(root: Path):
@@ -66,13 +100,9 @@ def setup_logging(root: Path):
     )
     console = logging.StreamHandler()
     console.setLevel(logging.INFO)
-    console.setFormatter(WorkerConsoleFormatter(
-        "%(asctime)s %(levelname)-7s %(message)s", "%H:%M:%S"
-    ))
+    console.setFormatter(WorkerConsoleFormatter())
     console.addFilter(WorkerConsoleFilter())
-    file_handler = logging.handlers.TimedRotatingFileHandler(
-        root / "logs" / "run.log", when="midnight", backupCount=10, encoding="utf-8"
-    )
+    file_handler = DailyFileHandler(root / "logs", backup_count=10)
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(file_fmt)
     root_logger = logging.getLogger()
