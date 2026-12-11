@@ -23,7 +23,7 @@
 ## 快速开始
 
 ```bash
-ssh wapiti@<板端地址>
+ssh root@<板端地址>
 cd /root/Desktop/Anomaly_D
 python3 main.py                              # 默认 config/pipeline.json
 python3 main.py --config config/pipeline.json
