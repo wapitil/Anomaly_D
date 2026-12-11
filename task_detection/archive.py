@@ -70,7 +70,7 @@ def save_pending(result, pending_dir):
         raise OSError(f"二联图保存失败：{comparison_path}")
     result["files"] = [original_path, comparison_path]
     result["captured_at"] = captured_at.isoformat(timespec="seconds")
-    logger.info("[检测] 原图和二联图已保存：%s", day_dir)
+    logger.debug("[检测] 原图和二联图已保存：%s", day_dir)
 
 
 def archive_result(result, target_dir):
@@ -87,7 +87,7 @@ def archive_result(result, target_dir):
         target = target_day / source.name
         source.replace(target)
         moved.append(target)
-    logger.info("[检测] 图片已归档：%s（%d 个文件）", target_dir, len(moved))
+    logger.debug("[检测] 图片已归档：%s（%d 个文件）", target_dir, len(moved))
     return moved
 
 

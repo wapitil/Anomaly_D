@@ -37,7 +37,8 @@
     },
     "test_mode": {
       "enabled": true,
-      "sample_interval": 1.0
+      "sample_interval": 1.0,
+      "report_interval": 30.0
     },
     "pipeline": true
   },

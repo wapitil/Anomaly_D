@@ -32,6 +32,15 @@ LIGHTS = {
     "idle": (None, False),  # 未检测：不亮灯
 }
 
+# phase → 控制台中文名称
+PHASE_LABELS = {
+    "running": "检测中",
+    "alert": "发现异常",
+    "collecting": "采集中",
+    "stop": "已停机",
+    "idle": "未检测",
+}
+
 # phase → 协议三态（learning / detecting / idle）
 PHASE_STATUS = {
     "running": "detecting",
@@ -86,9 +95,9 @@ class Dispatcher:
                 self.anomaly["threshold"],
             )
         if self.last_phase is None:
-            logger.info("[状态] %s%s", self.phase, detail)
+            logger.info("[状态] %s%s", PHASE_LABELS[self.phase], detail)
         else:
-            logger.info("[状态] %s → %s%s", self.last_phase, self.phase, detail)
+            logger.info("[状态] %s → %s%s", PHASE_LABELS[self.last_phase], PHASE_LABELS[self.phase], detail)
         self.last_phase = self.phase
         color, blink = LIGHTS[self.phase]
         gpio.set_color(color)
@@ -104,7 +113,7 @@ class Dispatcher:
         gpio.tick_lights()
 
     def run(self):
-        logger.info("[系统] 主循环已启动，Ctrl-C 退出")
+        logger.info("[系统] 系统运行中")
         next_at = time.monotonic()
         while True:
             self.step()

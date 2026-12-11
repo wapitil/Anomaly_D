@@ -86,7 +86,7 @@ class InferWorker(threading.Thread):
         old = self.task_name
         self._close_task()
         if name is None:
-            logger.info("[任务] %s → 未检测", old or "未检测")
+            logger.debug("[任务] %s → 未检测", old or "未检测")
             return
 
         try:
@@ -104,7 +104,7 @@ class InferWorker(threading.Thread):
         self.task_name = task.name
         self.task_kind = name
         self.next_tick = time.monotonic()
-        logger.info("[任务] %s → %s", old or "未检测", task.name)
+        logger.debug("[任务] %s → %s", old or "未检测", task.name)
 
     def _forward_event(self, event):
         if self.task is None:

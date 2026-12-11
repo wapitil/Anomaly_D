@@ -30,12 +30,27 @@ class InspectTask(Task):
         self.false_dir = data_dir / "anomaly" / "误报"
         test_cfg = config.get("detect", {}).get("test_mode", {})
         self.test_mode = bool(test_cfg.get("enabled", False))
+        self.threshold = float(config.get("detect", {}).get("threshold", 0.5))
         self.sample_interval = float(test_cfg.get("sample_interval", 1.0))
+        self.report_interval = float(test_cfg.get("report_interval", 60.0))
         self.last_sample_at = 0.0
+        self.last_report_at = 0.0
+        self.frame_count = 0
+        self.hit_count = 0
+        self.saved_count = 0
+        self.max_score = 0.0
 
     def build(self):
         self.detector = EfficientADDetector(self.config, self.root)
         self.detector.open()
+        if self.test_mode:
+            logger.info(
+                "[测试] 采集已启动：阈值 %.2f，异常只留图片，不停车、不报警、不上报",
+                self.threshold,
+            )
+        else:
+            logger.info("[检测] 检测已就绪")
+        logger.info("[检测] 等待车辆出发")
         return True
 
     def on_event(self, event):
@@ -45,11 +60,20 @@ class InspectTask(Task):
                 return False
             self.detector.start_stream()
             self.trip_active = True
-            logger.info("[检测] 车已出发，开始本趟检测")
+            self.frame_count = 0
+            self.hit_count = 0
+            self.saved_count = 0
+            self.max_score = 0.0
+            self.last_sample_at = 0.0
+            self.last_report_at = time.monotonic()
+            logger.info("[检测] 车辆出发，开始检测")
         elif event == "到达" and self.trip_active:
             self.trip_active = False
             self.detector.stop_stream()
-            logger.info("[检测] 车已到达，本趟检测结束")
+            logger.info(
+                "[检测] 车辆到达：检测 %d 帧，异常 %d 次，保存 %d 张，最高分 %.3f",
+                self.frame_count, self.hit_count, self.saved_count, self.max_score,
+            )
         return False
 
     def active(self):
@@ -57,20 +81,33 @@ class InspectTask(Task):
 
     def decide(self):
         result = self.detector.detect()
-        if result["score"] > result["threshold"]:
-            if self.test_mode:
-                now = time.monotonic()
-                if now - self.last_sample_at >= self.sample_interval:
-                    self.detector.save_pending(result, self.pending_dir)
-                    archive_result(result, self.false_dir)
-                    append_test_record(result, self.false_dir)
-                    self.last_sample_at = now
-                    logger.info(
-                        "[测试模式] 样本按误报留存: score=%.6f threshold=%.2f",
-                        result["score"], result["threshold"],
-                    )
-                return None
+        self.frame_count += 1
+        self.max_score = max(self.max_score, result["score"])
+        is_anomaly = result["score"] > result["threshold"]
+        if is_anomaly:
+            self.hit_count += 1
 
+        if self.test_mode:
+            now = time.monotonic()
+            if is_anomaly and now - self.last_sample_at >= self.sample_interval:
+                self.detector.save_pending(result, self.pending_dir)
+                archive_result(result, self.false_dir)
+                append_test_record(result, self.false_dir)
+                self.last_sample_at = now
+                self.saved_count += 1
+                logger.info(
+                    "[采集] 发现异常：分数 %.3f，已保存第 %d 张",
+                    result["score"], self.saved_count,
+                )
+            if now - self.last_report_at >= self.report_interval:
+                logger.info(
+                    "[检测] 运行中：已检测 %d 帧，异常 %d 次，保存 %d 张，最高分 %.3f",
+                    self.frame_count, self.hit_count, self.saved_count, self.max_score,
+                )
+                self.last_report_at = now
+            return None
+
+        if is_anomaly:
             self.detector.stop_stream()
             self.detector.save_pending(result, self.pending_dir)
             # 上传原图与异常区域图组成的二联图。
