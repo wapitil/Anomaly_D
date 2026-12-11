@@ -24,7 +24,7 @@
 
 ```bash
 ssh wapiti@<板端地址>
-cd /home/wapiti/Projects/Anomaly_D
+cd /root/Desktop/Anomaly_D
 python3 main.py                              # 默认 config/pipeline.json
 python3 main.py --config config/pipeline.json
 ```
