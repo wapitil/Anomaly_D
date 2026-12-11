@@ -35,6 +35,10 @@
       "delta": 20,
       "radius": 5
     },
+    "test_mode": {
+      "enabled": true,
+      "sample_interval": 1.0
+    },
     "pipeline": true
   },
   "collect": {

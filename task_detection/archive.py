@@ -3,6 +3,7 @@
 待确认异常保存原图和二联图；人工裁决后移动到停机或误报目录。
 """
 
+import json
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -88,3 +89,21 @@ def archive_result(result, target_dir):
         moved.append(target)
     logger.info("[检测] 图片已归档：%s（%d 个文件）", target_dir, len(moved))
     return moved
+
+
+def append_test_record(result, false_dir):
+    """追加测试模式样本清单，供三天测试后汇总与复核。"""
+    record_path = Path(false_dir) / "test_mode.jsonl"
+    record_path.parent.mkdir(parents=True, exist_ok=True)
+    record = {
+        "captured_at": result["captured_at"],
+        "score": result["score"],
+        "threshold": result["threshold"],
+        "peak": result["peak"],
+        "bright_rejected": result.get("bright_rejected", False),
+        "bright_diff": result.get("bright_diff", 0.0),
+        "files": [str(path) for path in result.get("files", [])],
+        "review_label": "false_positive",
+    }
+    with record_path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(record, ensure_ascii=False) + "\n")

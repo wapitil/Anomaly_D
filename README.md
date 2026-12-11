@@ -109,6 +109,16 @@ python3 main.py --config config/pipeline.json
 按学习按钮进入采集阶段，连续两趟采正常图到 `data/normal/<时间戳>/`，写 `manifest.json`
 记录配置快照；结束自动回到检测。板端不训练，把批次拷回开发机用 `pc/train.py` 重训。
 
+## 三天误报采集模式
+
+`config/pipeline.json` 的 `detect.test_mode.enabled` 当前为 `true`。开启后检测仍在后台运行，
+但异常不会暂停本趟、不会报警或上传；达到采样间隔的异常会保存原图和叠加图到
+`data/anomaly/误报/<日期>/`，并在 `data/anomaly/误报/test_mode.jsonl` 追加分数、峰值和文件路径。
+`sample_interval` 默认 1 秒，用于避免同一缺陷持续存在时重复灌入大量近似帧。
+
+三天结束后关闭 `detect.test_mode.enabled`。重训前先复核 `data/anomaly/误报` 目录，确认无真实缺陷后
+再作为正常样本；清单中的 `review_label` 仅表示测试期间的临时处置，不替代人工复核。
+
 ## 开发与验证
 
 板端工具（详见 `tools/README.md`）：

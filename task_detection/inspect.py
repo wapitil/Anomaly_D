@@ -5,9 +5,11 @@ stop_stream，避免空闲期空转 BPU。串行模式下这些调用都是空�
 """
 
 import logging
+import time
 
 import uplink
 
+from task_detection.archive import append_test_record, archive_result
 from task_detection.base import Task
 from task_detection.detector import EfficientADDetector
 
@@ -23,9 +25,13 @@ class InspectTask(Task):
         self.detector = None
         self.trip_active = False
         self.paused = False
-        self.pending_dir = (
-            config.resolve(config["paths"]["data_dir"]) / "anomaly" / "待确认"
-        )
+        data_dir = config.resolve(config["paths"]["data_dir"])
+        self.pending_dir = data_dir / "anomaly" / "待确认"
+        self.false_dir = data_dir / "anomaly" / "误报"
+        test_cfg = config.get("detect", {}).get("test_mode", {})
+        self.test_mode = bool(test_cfg.get("enabled", False))
+        self.sample_interval = float(test_cfg.get("sample_interval", 1.0))
+        self.last_sample_at = 0.0
 
     def build(self):
         self.detector = EfficientADDetector(self.config, self.root)
@@ -52,6 +58,19 @@ class InspectTask(Task):
     def decide(self):
         result = self.detector.detect()
         if result["score"] > result["threshold"]:
+            if self.test_mode:
+                now = time.monotonic()
+                if now - self.last_sample_at >= self.sample_interval:
+                    self.detector.save_pending(result, self.pending_dir)
+                    archive_result(result, self.false_dir)
+                    append_test_record(result, self.false_dir)
+                    self.last_sample_at = now
+                    logger.info(
+                        "[测试模式] 样本按误报留存: score=%.6f threshold=%.2f",
+                        result["score"], result["threshold"],
+                    )
+                return None
+
             self.detector.stop_stream()
             self.detector.save_pending(result, self.pending_dir)
             # 上传原图与异常区域图组成的二联图。
