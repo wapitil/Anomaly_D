@@ -1,0 +1,23 @@
+[Unit]
+Description=Anomaly_D fabric inspection service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wapiti
+Group=wapiti
+WorkingDirectory=/home/wapiti/Projects/Anomaly_D
+Environment=PYTHONUNBUFFERED=1
+ExecStartPre=/bin/mkdir -p /home/wapiti/Projects/Anomaly_D/logs
+ExecStart=/usr/bin/python3 /home/wapiti/Projects/Anomaly_D/main.py --config /home/wapiti/Projects/Anomaly_D/config/pipeline.json
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+KillMode=control-group
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=anomaly-d
+
+[Install]
+WantedBy=multi-user.target

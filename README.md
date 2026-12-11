@@ -121,6 +121,28 @@ python3 main.py --config config/pipeline.json
 三天结束后关闭 `detect.test_mode.enabled`。重训前先复核 `data/anomaly/误报` 目录，确认无真实缺陷后
 再作为正常样本；清单中的 `review_label` 仅表示测试期间的临时处置，不替代人工复核。
 
+## 板端常驻运行
+
+`deploy/anomaly-d.service` 提供开机自启和异常自动重启。首次部署在板端仓库目录执行：
+
+```bash
+sudo cp deploy/anomaly-d.service /etc/systemd/system/anomaly-d.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now anomaly-d
+```
+
+查看精简运行日志：
+
+```bash
+journalctl -u anomaly-d -f
+```
+
+完整调试日志仍在 `logs/run.log`。更新代码后重启服务：
+
+```bash
+sudo systemctl restart anomaly-d
+```
+
 ## 开发与验证
 
 板端工具（详见 `tools/README.md`）：
