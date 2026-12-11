@@ -1,22 +1,38 @@
-"""Evaluate the three-output EfficientAD feature BIN on RDK X5.
+"""批量评估 EfficientAD 三输出 BIN，后处理与生产检测同口径。
 
-Inference uses hbm_runtime (RDK X5, RDK OS >= 3.5.0, board built-in).
-Run from the project root on X5:
-    python3 tools/evaluate_bin.py --compare --score-threshold .55
+推理用 hbm_runtime（RDK X5 内置）；后处理复用 task_detection.postprocess，
+阈值、mask、亮斑判据、模型/常数路径默认取自 config/pipeline.json。
+在项目根目录运行：
+    python3 tools/evaluate_bin.py data/eval_images
 """
 
 import argparse
 import csv
+import sys
 import time
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from config import load_config
+from task_detection.postprocess import (
+    apply_mask,
+    is_bright_spot,
+    load_constants,
+    make_map,
+    raw_threshold,
+    to_score,
+)
+
 WIDTH, HEIGHT = 640, 360
 OUTPUT_DIR = Path("tools/output")
 MODEL_PATH = Path("models/efficientad_s_features_bayese_640x360_nv12.bin")
-IMAGE_DIR = Path("data/eval_images")
+IMAGE_DIR = Path("data")
 CONSTANTS_PATH = Path("models/postprocess.npz")
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 FEATURE_HEIGHT, FEATURE_WIDTH = 82, 152
@@ -115,17 +131,6 @@ def load_model(model_path, bpu_cores=None):
     return runtime, model_name, input_name, output_names
 
 
-def make_map(teacher, student, ae, constants):
-    channels = teacher.shape[1]
-    st = np.mean((teacher - student[:, :channels]) ** 2, axis=1)[0]
-    stae = np.mean((ae - student[:, channels:]) ** 2, axis=1)[0]
-    st = cv2.resize(np.pad(st, PAD), (WIDTH, HEIGHT), interpolation=cv2.INTER_LINEAR)
-    stae = cv2.resize(np.pad(stae, PAD), (WIDTH, HEIGHT), interpolation=cv2.INTER_LINEAR)
-    st = 0.1 * (st - constants["qa_st"]) / (constants["qb_st"] - constants["qa_st"])
-    stae = 0.1 * (stae - constants["qa_ae"]) / (constants["qb_ae"] - constants["qa_ae"])
-    return 0.5 * (st + stae)
-
-
 def forward(meta, nv12, constants):
     runtime, model_name, input_name, output_names = meta
     start = time.perf_counter()
@@ -168,13 +173,12 @@ def save_overlay(bgr, anomaly_map, score, threshold, raw_threshold, out_path):
     cv2.imwrite(str(out_path), canvas)
 
 
-def evaluate(meta, images, image_dir, constants, resize_mode, nv12_mode, threshold, output_dir):
+def evaluate(meta, images, image_dir, constants, resize_mode, nv12_mode, threshold,
+             mask, bright_delta, bright_radius, output_dir):
     vis_dir = output_dir / "vis"
     vis_dir.mkdir(parents=True, exist_ok=True)
     rows, times = [], []
-    raw_threshold = constants["image_threshold"] + (
-        threshold - 0.5
-    ) * (constants["image_max"] - constants["image_min"])
+    raw_cut = raw_threshold(constants, threshold)
 
     for path in images:
         prep_start = time.perf_counter()
@@ -185,26 +189,30 @@ def evaluate(meta, images, image_dir, constants, resize_mode, nv12_mode, thresho
         nv12 = image_to_nv12(bgr, nv12_mode)
         prep_time = time.perf_counter() - prep_start
         anomaly_map, inference_time, elapsed = forward(meta, nv12, constants)
+        anomaly_map = apply_mask(anomaly_map, mask)
         raw_max = float(anomaly_map.max())
-        score = float(np.clip(
-            (raw_max - constants["image_threshold"])
-            / (constants["image_max"] - constants["image_min"]) + 0.5, 0, 1
-        ))
-        y, x = np.unravel_index(anomaly_map.argmax(), anomaly_map.shape)
+        score = to_score(raw_max, constants)
+        y, x = np.unravel_index(np.argmax(anomaly_map), anomaly_map.shape)
+        bright, diff = is_bright_spot(bgr, (x, y), bright_delta, bright_radius)
+        rejected = bool(bright and score > threshold)
+        if rejected:
+            score = min(score, threshold)
         label = int(score > threshold)
         print(
-            f"{path}: raw_min={anomaly_map.min():.8f} "
-            f"raw_max={raw_max:.8f} score={score:.6f} "
-            f"label={label} peak=({x},{y}) "
+            f"{path}: raw_max={raw_max:.8f} score={score:.6f} "
+            f"label={label} peak=({x},{y}) bright_diff={diff:.1f} "
+            f"rejected={int(rejected)} "
             f"prep={prep_time * 1000:.1f} ms BIN={inference_time * 1000:.1f} ms "
             f"total={(prep_time + elapsed) * 1000:.1f} ms"
         )
         relative = path.relative_to(image_dir)
         vis_path = vis_dir / relative.parent / f"{relative.stem}_vis.jpg"
         vis_path.parent.mkdir(parents=True, exist_ok=True)
-        save_overlay(bgr, anomaly_map, score, threshold, raw_threshold, vis_path)
+        save_overlay(bgr, anomaly_map, score, threshold, raw_cut, vis_path)
         rows.append({
             "file": str(path), "raw_max": raw_max, "score": score, "pred_label": label,
+            "peak_x": x, "peak_y": y,
+            "bright_rejected": int(rejected), "bright_diff": round(diff, 1),
             "prep_ms": prep_time * 1000, "bin_ms": inference_time * 1000,
             "total_ms": (prep_time + elapsed) * 1000,
         })
@@ -212,7 +220,8 @@ def evaluate(meta, images, image_dir, constants, resize_mode, nv12_mode, thresho
 
     with (output_dir / "results_board.csv").open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=[
-            "file", "raw_max", "score", "pred_label", "prep_ms", "bin_ms", "total_ms",
+            "file", "raw_max", "score", "pred_label", "peak_x", "peak_y",
+            "bright_rejected", "bright_diff", "prep_ms", "bin_ms", "total_ms",
         ])
         writer.writeheader()
         writer.writerows(rows)
@@ -224,19 +233,38 @@ def evaluate(meta, images, image_dir, constants, resize_mode, nv12_mode, thresho
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Evaluate EfficientAD feature BIN")
-    parser.add_argument("model", nargs="?", type=Path, default=MODEL_PATH)
-    parser.add_argument("image_dir", nargs="?", type=Path, default=IMAGE_DIR)
-    parser.add_argument("constants", nargs="?", type=Path, default=CONSTANTS_PATH,
-                        help="postprocess.npz from the same checkpoint")
-    parser.add_argument("--nv12-mode", choices=("original", "i420"), default="original")
-    parser.add_argument("--resize-mode", choices=RESIZE_MODES, default="linear")
+    parser = argparse.ArgumentParser(description="Evaluate EfficientAD BIN (production postprocess)")
+    parser.add_argument("image_dir", nargs="?", type=Path, default=IMAGE_DIR,
+                        help="directory of images to evaluate")
+    parser.add_argument("--model", type=Path, default=None,
+                        help="BIN path; default: config model.bin")
+    parser.add_argument("--constants", type=Path, default=None,
+                        help="postprocess.npz; default: config model.constants")
+    parser.add_argument("--config", type=Path, default=None,
+                        help="pipeline.json; default: config/pipeline.json")
+    parser.add_argument("--nv12-mode", choices=("original", "i420"), default=None)
+    parser.add_argument("--resize-mode", choices=RESIZE_MODES, default=None)
     parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR)
-    parser.add_argument("--score-threshold", type=float, default=0.5)
+    parser.add_argument("--score-threshold", type=float, default=None,
+                        help="override detect.threshold from config")
     parser.add_argument("--bpu-cores", default="0,1",
                         help="BPU cores for scheduling, comma separated; single core: 0")
-    parser.add_argument("--compare", action="store_true", help="Run linear/original and area/i420 on the same images")
+    parser.add_argument("--compare", action="store_true",
+                        help="Run linear/original and area/i420 on the same images")
     args = parser.parse_args()
+
+    cfg = load_config(args.config)
+    model_cfg, detect_cfg = cfg["model"], cfg["detect"]
+    model_path = args.model or cfg.resolve(model_cfg["bin"])
+    constants_path = args.constants or cfg.resolve(model_cfg["constants"])
+    threshold = (args.score_threshold if args.score_threshold is not None
+                 else float(detect_cfg["threshold"]))
+    resize_mode = args.resize_mode or detect_cfg.get("resize", "linear")
+    nv12_mode = args.nv12_mode or detect_cfg.get("nv12_mode", "original")
+    mask = detect_cfg.get("mask", {})
+    bright_cfg = detect_cfg.get("bright_spot", {})
+    bright_delta = float(bright_cfg.get("delta", 0))
+    bright_radius = int(bright_cfg.get("radius", 5))
 
     images = sorted(
         path for path in args.image_dir.rglob("*")
@@ -246,19 +274,19 @@ def main():
         raise SystemExit(f"no images found in {args.image_dir}")
 
     cores = [int(part) for part in args.bpu_cores.split(",") if part.strip()]
-    meta = load_model(args.model, bpu_cores=cores or None)
-    with np.load(args.constants) as data:
-        constants = {name: float(data[name]) for name in data.files}
+    meta = load_model(model_path, bpu_cores=cores or None)
+    constants = load_constants(constants_path)
 
     if args.compare:
         results = {}
-        for name, resize_mode, nv12_mode in (
+        for name, cmp_resize, cmp_nv12 in (
             ("linear_original", "linear", "original"),
             ("area_i420", "area", "i420"),
         ):
             print(f"\n{name}:")
-            results[name] = evaluate(meta, images, args.image_dir, constants, resize_mode,
-                                     nv12_mode, args.score_threshold, args.output_dir / name)
+            results[name] = evaluate(meta, images, args.image_dir, constants, cmp_resize,
+                                     cmp_nv12, threshold, mask, bright_delta, bright_radius,
+                                     args.output_dir / name)
         print("\nPer-image comparison (candidate - original):")
         for original, candidate in zip(results["linear_original"], results["area_i420"]):
             print(
@@ -268,8 +296,8 @@ def main():
                 f"total {original['total_ms']:.1f} -> {candidate['total_ms']:.1f} ms"
             )
     else:
-        evaluate(meta, images, args.image_dir, constants, args.resize_mode, args.nv12_mode,
-                 args.score_threshold, args.output_dir)
+        evaluate(meta, images, args.image_dir, constants, resize_mode, nv12_mode,
+                 threshold, mask, bright_delta, bright_radius, args.output_dir)
 
 
 if __name__ == "__main__":

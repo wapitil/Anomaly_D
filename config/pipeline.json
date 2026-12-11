@@ -5,9 +5,8 @@
     "height": 1080,
     "fps": 30,
     "controls": {
-      "auto_exposure": 1,
-      "exposure_time_absolute": 40,
-      "gain": 20
+      "exposure_time_absolute": 20,
+      "gain": 80
     }
   },
   "gpio": {
@@ -30,7 +29,7 @@
     "mask": {
       "corner_height": 0,
       "corner_width": 0,
-      "border": 20
+      "border": 40
     },
     "bright_spot": {
       "delta": 20,

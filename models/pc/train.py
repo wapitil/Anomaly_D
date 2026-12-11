@@ -2,7 +2,7 @@ import argparse
 
 from anomalib.engine import Engine
 
-from common import RESULT_ROOT, build_datamodule, build_model, prepare_data_view
+from Anomaly_D.models.pc.common import RESULT_ROOT, build_datamodule, build_model, prepare_data_view
 
 
 def parse_args() -> argparse.Namespace:

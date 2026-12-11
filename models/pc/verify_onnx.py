@@ -9,8 +9,8 @@ from anomalib.data.utils import read_image
 from torch.nn import functional as F
 from torchvision.transforms import v2
 
-from common import DATA_VIEW_ROOT, IMAGE_SIZE, PROJECT_ROOT, build_model
-from export_onnx import DEFAULT_CHECKPOINT, DEFAULT_OUTPUT, FeatureModel
+from Anomaly_D.models.pc.common import DATA_VIEW_ROOT, IMAGE_SIZE, PROJECT_ROOT, build_model
+from Anomaly_D.models.pc.export_onnx import DEFAULT_CHECKPOINT, DEFAULT_OUTPUT, FeatureModel
 
 
 DEFAULT_PC = PROJECT_ROOT / "results/efficientad_pc_analysis"

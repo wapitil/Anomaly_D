@@ -7,7 +7,7 @@ import onnx
 import torch
 from torch import nn
 
-from common import IMAGE_SIZE, PROJECT_ROOT, build_model
+from Anomaly_D.models.pc.common import IMAGE_SIZE, PROJECT_ROOT, build_model
 
 
 DEFAULT_CHECKPOINT = (
