@@ -7,6 +7,7 @@
 """
 
 import argparse
+import copy
 import logging
 import logging.handlers
 import sys
@@ -24,21 +25,51 @@ from run_worker import InferWorker
 logger = logging.getLogger(__name__)
 
 
+class WorkerConsoleFilter(logging.Filter):
+    """控制台只保留工人需要的主线信息，详细记录写入文件。"""
+
+    INFO_PREFIXES = (
+        "[系统]",
+        "[状态]",
+        "[检测]",
+        "[采集]",
+        "[测试]",
+        "[网络] 等待前端绑定",
+    )
+
+    def filter(self, record):
+        if record.levelno >= logging.WARNING:
+            return True
+        message = record.getMessage()
+        return any(message.startswith(prefix) for prefix in self.INFO_PREFIXES)
+
+
+class WorkerConsoleFormatter(logging.Formatter):
+    """控制台异常只显示一行，完整堆栈保留在文件日志。"""
+
+    def format(self, record):
+        if record.exc_info:
+            record = copy.copy(record)
+            record.exc_info = None
+            record.exc_text = None
+        return super().format(record)
+
+
 def setup_logging(root: Path):
     """控制台只显示主线（INFO+），文件记录全部细节（DEBUG+）。
 
     文件按天轮转保留 10 天；控制台过滤装配细节。
     """
     root.joinpath("logs").mkdir(exist_ok=True)
-    console_fmt = logging.Formatter(
-        "%(asctime)s %(levelname)-7s %(message)s", "%H:%M:%S"
-    )
     file_fmt = logging.Formatter(
         "%(asctime)s %(levelname)-7s [%(name)s] %(message)s", "%H:%M:%S"
     )
     console = logging.StreamHandler()
     console.setLevel(logging.INFO)
-    console.setFormatter(console_fmt)
+    console.setFormatter(WorkerConsoleFormatter(
+        "%(asctime)s %(levelname)-7s %(message)s", "%H:%M:%S"
+    ))
+    console.addFilter(WorkerConsoleFilter())
     file_handler = logging.handlers.TimedRotatingFileHandler(
         root / "logs" / "run.log", when="midnight", backupCount=10, encoding="utf-8"
     )
