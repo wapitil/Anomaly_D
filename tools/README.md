@@ -9,6 +9,7 @@
 |---|---|
 | `evaluate_bin.py` | 单图/批量评估 BIN 模型（hbm_runtime 直连），输出分数 CSV 与可视化叠加图，用于验证 BIN + `postprocess.npz` 配对、输出 dtype、阈值效果 |
 | `bench_pipeline.py` | 流水线吞吐压测：图片目录当帧源，跑与 main.py 完全相同的三段流水线（prep / BPU / post 三线程），不需要相机 |
+| `capture_frames.py` | 按固定帧间隔采集正常布面图：MJPG 直通逐帧计数，每 N 帧存一张，采满指定张数写 `manifest.json` 退出 |
 
 ## 用法（板端项目根目录）
 
@@ -23,6 +24,9 @@ python3 tools/evaluate_bin.py \
 # 流水线吞吐压测（默认读 data/eval_images，30 帧）
 python3 tools/bench_pipeline.py --frames 30
 python3 tools/bench_pipeline.py <image_dir> --frames 50
+
+# 每 10 帧采一张，共 250 张（默认 data/normal/<时间戳>/）
+python3 tools/capture_frames.py --every 10 --count 250
 ```
 
 ## 板端实测结果（2026-11-30）
