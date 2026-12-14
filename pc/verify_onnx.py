@@ -9,13 +9,28 @@ from anomalib.data.utils import read_image
 from torch.nn import functional as F
 from torchvision.transforms import v2
 
-from Anomaly_D.models.pc.common import DATA_VIEW_ROOT, IMAGE_SIZE, PROJECT_ROOT, build_model
-from Anomaly_D.models.pc.export_onnx import DEFAULT_CHECKPOINT, DEFAULT_OUTPUT, FeatureModel
+from pc.common import DATA_VIEW_ROOT, IMAGE_SIZE, PROJECT_ROOT, build_model
+from pc.train import FeatureModel
 
 
-DEFAULT_PC = PROJECT_ROOT / "results/efficientad_pc_analysis"
+DEFAULT_CHECKPOINT = (
+    PROJECT_ROOT
+    / "pc/results/normal_20261212/EfficientAd/retrain_normal_white_point/v1/weights/lightning/model.ckpt"
+)
+DEFAULT_OUTPUT = PROJECT_ROOT / "data/model/latest"
+
+
+DEFAULT_PC = PROJECT_ROOT / "pc/results/efficientad_pc_analysis"
 FEATURE_TOLERANCE = 1e-3
 MAP_TOLERANCE = 1e-3
+
+
+def resolve_artifacts(directory):
+    onnx = sorted(directory.glob("model_*.onnx"))
+    npz = sorted(directory.glob("postprocess_*.npz"))
+    if len(onnx) == 1 and len(npz) == 1:
+        return onnx[0], npz[0]
+    return directory / "model.onnx", directory / "postprocess.npz"
 
 
 def make_map(teacher, student, ae, constants):
@@ -49,9 +64,10 @@ def main():
     options = ort.SessionOptions()
     options.intra_op_num_threads = 2
     options.inter_op_num_threads = 1
-    session = ort.InferenceSession(str(args.output_dir / "efficientad_s_features.onnx"),
+    onnx_path, constants_path = resolve_artifacts(args.output_dir)
+    session = ort.InferenceSession(str(onnx_path),
                                    sess_options=options, providers=["CPUExecutionProvider"])
-    with np.load(args.output_dir / "postprocess.npz") as data:
+    with np.load(constants_path) as data:
         constants = {name: float(data[name]) for name in data.files}
     resize = v2.Resize(IMAGE_SIZE, antialias=True)
     with (args.pc_dir / "summary.csv").open(newline="") as file:

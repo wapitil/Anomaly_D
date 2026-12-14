@@ -291,10 +291,12 @@ python3 tools/mock_server.py
 python3 tools/test_uplink.py
 ```
 
-开发机训练与导出详见 `pc/README.md`，流程为：
+开发机训练、导出与转换详见 `pc/README.md`，一次运行即可完成：
 
 ```text
-pc/train.py → pc/export_onnx.py → hb_mapper 转 BIN
+pc/run_pipeline.py：分层抽样 → 训练 → ONNX + npz → hb_mapper 转 BIN
 ```
 
-新 BIN 与对应 `postprocess.npz` 一起部署到板端 `models/`，重启服务后生效。
+产物在 `data/model/<训练时间>/`，`data/model/latest` 指向最新一次。把新 BIN 与
+对应 `postprocess.npz` 一起部署到板端 `models/`（文件名需与 `config/pipeline.json`
+的 `model.bin` / `constants` 一致），重启服务后生效。

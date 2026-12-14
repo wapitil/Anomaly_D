@@ -19,7 +19,7 @@
     "rgb_blue_pin": 19
   },
   "model": {
-    "bin": "models/efficientad_s_features_bayese_640x360_nv12.bin",
+    "bin": "models/1212_model_bayese_640x360_nv12.bin",
     "constants": "models/postprocess.npz"
   },
   "detect": {

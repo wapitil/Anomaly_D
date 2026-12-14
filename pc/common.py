@@ -7,7 +7,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_ROOT = PROJECT_ROOT / "data" / "batch_one"
 SPLIT_ROOT = DATA_ROOT / "splits"
 DATA_VIEW_ROOT = DATA_ROOT / "efficientad"
-RESULT_ROOT = PROJECT_ROOT / "results" / "efficientad_s_640x360"
+RESULT_ROOT = PROJECT_ROOT / "pc" / "results" / "efficientad_s_640x360"
 IMAGENETTE_ROOT = PROJECT_ROOT / "data" / "imagenette2"
 IMAGE_SIZE = (360, 640)
 
