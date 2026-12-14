@@ -19,13 +19,13 @@
     "rgb_blue_pin": 19
   },
   "model": {
-    "bin": "models/1212_model_bayese_640x360_nv12.bin",
-    "constants": "models/postprocess.npz"
+    "bin": "models/current/model.bin",
+    "constants": "models/current/postprocess.npz"
   },
   "detect": {
     "threshold": 0.9,
-    "resize": "linear",
-    "nv12_mode": "original",
+    "resize": "area",
+    "nv12_mode": "i420",
     "mask": {
       "corner_height": 0,
       "corner_width": 0,

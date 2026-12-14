@@ -55,6 +55,7 @@ def main():
     cfg = json.loads((ROOT / "config/pipeline.json").read_text())["detect"]
     threshold = (args.score_threshold if args.score_threshold is not None
                  else float(cfg["threshold"]))
+    resize_mode = {"linear": cv2.INTER_LINEAR, "area": cv2.INTER_AREA}[cfg.get("resize", "linear")]
     mask = cfg.get("mask", {})
     bright = cfg.get("bright_spot", {})
     bright_delta = float(bright.get("delta", 0))
@@ -84,7 +85,7 @@ def main():
         bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
         if bgr is None:
             raise ValueError(f"Cannot read {path}")
-        bgr = cv2.resize(bgr, (WIDTH, HEIGHT), interpolation=cv2.INTER_LINEAR)
+        bgr = cv2.resize(bgr, (WIDTH, HEIGHT), interpolation=resize_mode)
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         image = np.ascontiguousarray(rgb.transpose(2, 0, 1)[None].astype(np.float32) / 255.0)
         teacher, student, ae = session.run(None, {input_name: image})
