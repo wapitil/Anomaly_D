@@ -85,7 +85,7 @@ def export_onnx(checkpoint_path: Path, output_dir: Path) -> None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train EfficientAD-S and export ONNX.")
-    parser.add_argument("--max-steps", type=int, default=70_000)
+    parser.add_argument("--max-steps", type=int, default=5_000)
     parser.add_argument("--checkpoint", type=Path, help="Export an existing checkpoint without training")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
     return parser.parse_args()
@@ -93,17 +93,13 @@ def parse_args() -> argparse.Namespace:
 
 def build_datamodule() -> Folder:
     normal = DATA_ROOT / "normal"
-    white_point = DATA_ROOT / "white_point"
     if not any(normal.glob("*.jpg")):
         raise FileNotFoundError(f"No normal JPGs in {normal}")
-    if not any(white_point.glob("*.jpg")):
-        raise FileNotFoundError(f"No white-point JPGs in {white_point}")
 
     return Folder(
-        name="retrain_normal_white_point",
+        name="retrain_normal_only",
         root=DATA_ROOT,
         normal_dir="normal",
-        abnormal_dir="white_point",
         extensions=(".jpg", ".jpeg"),
         train_batch_size=1,
         eval_batch_size=1,

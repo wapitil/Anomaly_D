@@ -26,7 +26,7 @@ ONNX 导出与 BIN 转换：
 
 ```bash
 cd /home/wapiti/Projects/Anomaly_D
-.venv/bin/python pc/run_pipeline.py --max-steps 20000
+.venv/bin/python pc/run_pipeline.py
 ```
 
 编排顺序：
@@ -52,9 +52,15 @@ data/model/<RUN>/model_<RUN>_bayese_640x360_nv12.bin
 `--container` 可指定已有容器，`--image` 可换 OE 镜像；`--checkpoint` 仅在
 训练成功而导出中断时用于重跑导出，正常流程不需要。
 
-数据模块按 `seed=42` 从目录划分：`test_split_ratio=0.2` 划出 20% 作 test，
-`val_split_mode="from_test"` 与 `val_split_ratio=0.5` 再从 test 中取一半作 val；
-`data/white_point/` 作为异常验证样本。首次运行可能下载 ImageNette 与 teacher 权重。
+训练数据只有 `data/normal/` 里的正常布面图，`data/white_point/` 不参与训练或验证。
+数据模块按 `seed=42` 划分：`test_split_ratio=0.2` 划出 20% 作 test，
+`val_split_mode="from_test"` 与 `val_split_ratio=0.5` 再从 test 中取一半作 val
+（当前 632 张对应 train 506 / val 63 / test 63，全部为正常图）。val 用于计算
+分位数与后处理常量，因此这部分留出是必需的。
+
+默认 `5000` 步，约十几分钟；`--max-steps` 可调整。EfficientAD 的学习率调度按
+总步数在 95% 处衰减，减少步数是完整但更短的训练，不是中途截断。步数与效果需
+用 `pc/eval_onnx.py` 实测后决定，首次运行可能下载 ImageNette 与 teacher 权重。
 
 在 PC 上批量评估（ONNX Runtime，CPU）：
 

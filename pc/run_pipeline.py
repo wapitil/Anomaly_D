@@ -1,7 +1,7 @@
 """单次完成校准集抽样、训练、ONNX 导出与 BIN 转换。
 
 在项目根目录运行：
-    .venv/bin/python pc/run_pipeline.py --max-steps 20000
+    .venv/bin/python pc/run_pipeline.py
 """
 
 import argparse
@@ -38,8 +38,6 @@ def run(cmd, **kwargs):
 def check_prerequisites():
     if not any((DATA / "normal").glob("*.jpg")):
         raise SystemExit(f"no normal JPGs in {DATA / 'normal'}")
-    if not any((DATA / "white_point").glob("*.jpg")):
-        raise SystemExit(f"no white-point JPGs in {DATA / 'white_point'}")
     if not (DATA / "imagenette2" / "train").is_dir() and not (
         DATA / "imagenette2" / "imagenette2.tgz"
     ).is_file():
@@ -105,7 +103,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Train, export ONNX and convert BIN in one run."
     )
-    parser.add_argument("--max-steps", type=int, default=70_000)
+    parser.add_argument("--max-steps", type=int, default=5_000)
     parser.add_argument("--container", default=None, help="reuse a running OE container by name")
     parser.add_argument("--image", default=OE_IMAGE)
     args = parser.parse_args()

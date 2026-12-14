@@ -15,7 +15,7 @@ from pc.train import FeatureModel
 
 DEFAULT_CHECKPOINT = (
     PROJECT_ROOT
-    / "pc/results/normal_20261212/EfficientAd/retrain_normal_white_point/v1/weights/lightning/model.ckpt"
+    / "pc/results/normal_20261212/EfficientAd/retrain_normal_only/latest/weights/lightning/model.ckpt"
 )
 DEFAULT_OUTPUT = PROJECT_ROOT / "data/model/latest"
 
