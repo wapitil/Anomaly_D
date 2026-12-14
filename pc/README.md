@@ -62,6 +62,13 @@ data/model/<RUN>/model_<RUN>_bayese_640x360_nv12.bin
 总步数在 95% 处衰减，减少步数是完整但更短的训练，不是中途截断。步数与效果需
 用 `pc/eval_onnx.py` 实测后决定，首次运行可能下载 ImageNette 与 teacher 权重。
 
+`train_batch_size` 必须为 1（anomalib 在 `on_train_start` 强制校验，ImageNette
+蒸馏 loader 同样固定为 1）。为利用 4080 的 Tensor Core，Engine 使用
+`precision="16-mixed"` 且开启 `benchmark=True`；后者要求关闭 `deterministic`，
+因此卷积算法选择与数值路径不再完全可复现，但数据划分仍由 `seed=42` 固定。
+混合精度保持 fp32 主权重，导出的 ONNX 与 `postprocess.npz` 精度不变。
+如需回退，把 `pc/train.py` 中这两行改为 `precision="32"` 并去掉 `benchmark=True`（或改回 `deterministic=True`）。
+
 在 PC 上批量评估（ONNX Runtime，CPU）：
 
 ```bash

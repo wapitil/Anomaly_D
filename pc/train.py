@@ -130,7 +130,8 @@ def main() -> None:
         devices=1,
         max_epochs=-1,
         max_steps=args.max_steps,
-        deterministic=True,
+        precision="16-mixed",
+        benchmark=True,
     )
     engine.fit(model=model, datamodule=datamodule)
     checkpoint_path = engine.best_model_path
