@@ -150,7 +150,7 @@ def main():
         args=(events, pins["learn_pin"]),
         daemon=True,
     ).start()
-    logger.debug("GPIO 监听已启动（出发位 / 停车位 / 学习按钮）")
+    logger.debug("GPIO 监听已启动（出发位 / 学习按钮）")
 
     threading.Thread(
         target=uplink.poll, args=(config, events), daemon=True

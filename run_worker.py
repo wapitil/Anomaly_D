@@ -35,6 +35,7 @@ class InferWorker(threading.Thread):
         self.note = None
         self.note_at = 0.0
         self.next_tick = 0.0
+        self.duration = float(config["timing"]["detect_duration"])
 
     # ---- 主循环调用的接口 ----
     def switch(self, name):
@@ -111,6 +112,12 @@ class InferWorker(threading.Thread):
             logger.debug("收到位置事件但没有活动任务，忽略: %s", event)
             return
         try:
+            if isinstance(event, tuple) and event[0] == "出发":
+                event, started = event
+                deadline = started + self.duration
+                if time.monotonic() >= deadline or self.task.trip_active:
+                    return
+                self.task.deadline = deadline
             done = self.task.on_event(event)
         except Exception as exc:
             self._fail(exc)
@@ -152,10 +159,13 @@ class InferWorker(threading.Thread):
     # ---- 周期执行 ----
     def _tick_if_due(self):
         task = self.task
-        if task is None or not task.active():
+        if task is None:
             return
         now = time.monotonic()
-        if now < self.next_tick:
+        if task.trip_active and now >= task.deadline:
+            self._forward_event("到达")
+            return
+        if not task.active() or now < self.next_tick:
             return
         try:
             result = task.decide()

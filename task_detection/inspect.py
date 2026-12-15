@@ -23,6 +23,7 @@ class InspectTask(Task):
         self.config = config
         self.root = root
         self.detector = None
+        self.deadline = 0.0
         self.trip_active = False
         self.paused = False
         data_dir = config.resolve(config["paths"]["data_dir"])
@@ -71,7 +72,7 @@ class InspectTask(Task):
             self.trip_active = False
             self.detector.stop_stream()
             logger.info(
-                "[检测] 车辆到达：检测 %d 帧，异常 %d 次，保存 %d 张，最高分 %.3f",
+                "[检测] 本趟窗口结束：检测 %d 帧，异常 %d 次，保存 %d 张，最高分 %.3f",
                 self.frame_count, self.hit_count, self.saved_count, self.max_score,
             )
         return False
@@ -81,6 +82,8 @@ class InspectTask(Task):
 
     def decide(self):
         result = self.detector.detect()
+        if time.monotonic() >= self.deadline:
+            return None
         self.frame_count += 1
         self.max_score = max(self.max_score, result["score"])
         is_anomaly = result["score"] > result["threshold"]
@@ -121,8 +124,9 @@ class InspectTask(Task):
     def resume(self):
         if self.paused:
             self.paused = False
-            self.detector.start_stream()
-            logger.debug("复机：恢复本趟检测")
+            if self.trip_active and time.monotonic() < self.deadline:
+                self.detector.start_stream()
+                logger.debug("复机：恢复本趟检测")
 
     def close(self):
         if self.detector is not None:

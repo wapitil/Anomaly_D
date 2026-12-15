@@ -36,9 +36,9 @@ REQUIRED_KEYS = {
     "camera": ("device", "width", "height", "fps"),
     "model": ("bin", "constants"),
     "detect": ("threshold",),
-    "gpio": ("learn_pin", "start_pin", "stop_pin", "alarm_pin"),
+    "gpio": ("learn_pin", "start_pin", "alarm_pin"),
     "paths": ("data_dir",),
-    "timing": ("tick", "frame_interval"),
+    "timing": ("tick", "frame_interval", "detect_duration"),
     "server": (
         "base_url", "register_path", "status_path", "report_path",
         "command_path", "timeout", "poll_interval",
