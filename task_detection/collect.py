@@ -6,6 +6,7 @@
 
 import json
 import logging
+import time
 from datetime import datetime
 
 from device.device_camera import open_camera
@@ -25,6 +26,7 @@ class CollectTask(Task):
         self.batch_dir = None
         self.stream = None
         self.last_sequence = 0
+        self.deadline = 0.0
         self.trip = 0
         self.trip_active = False
         self.trip_dir = None
@@ -46,7 +48,7 @@ class CollectTask(Task):
             self.trip_dir = self.batch_dir / f"trip{self.trip}"
             self.trip_dir.mkdir(parents=True, exist_ok=True)
             self.trip_active = True
-            logger.info("[采集] 开始第 %d/%d 趟", self.trip, self.total_trips)
+            logger.debug("[采集] 开始第 %d/%d 趟", self.trip, self.total_trips)
             return False
 
         if event == "到达" and self.trip_active:
@@ -66,7 +68,7 @@ class CollectTask(Task):
 
     def decide(self):
         sequence, jpeg = self.stream.next_frame(self.last_sequence, timeout=2)
-        if jpeg is None or sequence == self.last_sequence:
+        if time.monotonic() >= self.deadline or jpeg is None or sequence == self.last_sequence:
             return None
         self.last_sequence = sequence
         name = f"{sequence:06d}.jpg"

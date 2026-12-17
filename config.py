@@ -8,12 +8,10 @@ import logging
 import os
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parent
 DEFAULT_PATH = ROOT / "config" / "pipeline.json"
 
 logger = logging.getLogger(__name__)
-
 
 
 class Config:
@@ -36,12 +34,17 @@ REQUIRED_KEYS = {
     "camera": ("device", "width", "height", "fps"),
     "model": ("bin", "constants"),
     "detect": ("threshold",),
-    "gpio": ("learn_pin", "start_pin", "stop_pin", "alarm_pin"),
+    "gpio": ("learn_pin", "start_pin", "alarm_pin"),
     "paths": ("data_dir",),
-    "timing": ("tick", "frame_interval"),
+    "timing": ("tick", "frame_interval", "detect_duration"),
     "server": (
-        "base_url", "register_path", "status_path", "report_path",
-        "command_path", "timeout", "poll_interval",
+        "base_url",
+        "register_path",
+        "status_path",
+        "report_path",
+        "command_path",
+        "timeout",
+        "poll_interval",
     ),
 }
 

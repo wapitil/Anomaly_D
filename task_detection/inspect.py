@@ -23,6 +23,7 @@ class InspectTask(Task):
         self.config = config
         self.root = root
         self.detector = None
+        self.deadline = 0.0
         self.trip_active = False
         self.paused = False
         data_dir = config.resolve(config["paths"]["data_dir"])
@@ -50,8 +51,27 @@ class InspectTask(Task):
             )
         else:
             logger.info("[检测] 检测已就绪")
-        logger.info("[检测] 等待车辆出发")
+        logger.debug("[检测] 等待车辆出发")
         return True
+
+    def _log_stats(self, running=False):
+        label = "[测试]" if self.test_mode else "[检测]"
+        stage = "运行中" if running else "本趟窗口结束"
+        short = f"{label} {'运行中 ' if running else ''}{self.frame_count}帧"
+        if self.frame_count:
+            short += f" 最高{self.max_score:.3f}"
+        else:
+            short += " 未取得有效帧"
+        if self.hit_count:
+            short += f" 异常{self.hit_count}次"
+        if self.saved_count:
+            short += f" 保存{self.saved_count}张"
+        log = logger.info if self.frame_count else logger.warning
+        log(
+            "%s %s：检测 %d 帧，异常 %d 次，保存 %d 张，最高分 %.3f",
+            label, stage, self.frame_count, self.hit_count, self.saved_count, self.max_score,
+            extra={"console_message": short},
+        )
 
     def on_event(self, event):
         if event == "出发":
@@ -66,14 +86,11 @@ class InspectTask(Task):
             self.max_score = 0.0
             self.last_sample_at = 0.0
             self.last_report_at = time.monotonic()
-            logger.info("[检测] 车辆出发，开始检测")
+            logger.debug("[检测] 车辆出发，开始检测")
         elif event == "到达" and self.trip_active:
             self.trip_active = False
             self.detector.stop_stream()
-            logger.info(
-                "[检测] 车辆到达：检测 %d 帧，异常 %d 次，保存 %d 张，最高分 %.3f",
-                self.frame_count, self.hit_count, self.saved_count, self.max_score,
-            )
+            self._log_stats()
         return False
 
     def active(self):
@@ -81,6 +98,8 @@ class InspectTask(Task):
 
     def decide(self):
         result = self.detector.detect()
+        if time.monotonic() >= self.deadline:
+            return None
         self.frame_count += 1
         self.max_score = max(self.max_score, result["score"])
         is_anomaly = result["score"] > result["threshold"]
@@ -96,14 +115,11 @@ class InspectTask(Task):
                 self.last_sample_at = now
                 self.saved_count += 1
                 logger.info(
-                    "[采集] 发现异常：分数 %.3f，已保存第 %d 张",
+                    "[测试] 发现异常：分数 %.3f，已保存第 %d 张",
                     result["score"], self.saved_count,
                 )
             if now - self.last_report_at >= self.report_interval:
-                logger.info(
-                    "[检测] 运行中：已检测 %d 帧，异常 %d 次，保存 %d 张，最高分 %.3f",
-                    self.frame_count, self.hit_count, self.saved_count, self.max_score,
-                )
+                self._log_stats(running=True)
                 self.last_report_at = now
             return None
 
@@ -121,8 +137,9 @@ class InspectTask(Task):
     def resume(self):
         if self.paused:
             self.paused = False
-            self.detector.start_stream()
-            logger.debug("复机：恢复本趟检测")
+            if self.trip_active and time.monotonic() < self.deadline:
+                self.detector.start_stream()
+                logger.debug("复机：恢复本趟检测")
 
     def close(self):
         if self.detector is not None:

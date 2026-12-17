@@ -7,7 +7,6 @@
 """
 
 import argparse
-import copy
 import logging
 import sys
 import threading
@@ -26,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 
 class WorkerConsoleFilter(logging.Filter):
-    """控制台只保留工人需要的主线信息，详细记录写入文件。"""
+    """控制台只保留工人需要的主线信息。"""
 
     INFO_PREFIXES = (
         "[系统]",
@@ -41,21 +40,18 @@ class WorkerConsoleFilter(logging.Filter):
         if record.levelno >= logging.WARNING:
             return True
         message = record.getMessage()
-        return any(message.startswith(prefix) for prefix in self.INFO_PREFIXES)
+        return message.startswith(self.INFO_PREFIXES)
 
 
 class WorkerConsoleFormatter(logging.Formatter):
-    """控制台只显示消息，异常不打印完整堆栈。"""
+    """控制台和日期文件显示短消息，警告及错误保留来源。"""
 
-    def format(self, record):
-        if record.exc_info:
-            record = copy.copy(record)
-            record.exc_info = None
-            record.exc_text = None
-        message = record.getMessage()
+    def formatMessage(self, record):
+        stamp = self.formatTime(record, "%H:%M:%S")
+        message = getattr(record, "console_message", None) or record.message
         if record.levelno >= logging.WARNING:
-            return f"{record.levelname} {message}"
-        return message
+            return f"{stamp} {record.levelname} [{record.name}] {message}"
+        return f"{stamp} {message}"
 
 
 class DailyFileHandler(logging.FileHandler):
@@ -90,21 +86,16 @@ class DailyFileHandler(logging.FileHandler):
 
 
 def setup_logging(root: Path):
-    """控制台只显示主线（INFO+），文件记录全部细节（DEBUG+）。
-
-    文件按天轮转保留 10 天；控制台过滤装配细节。
-    """
+    """控制台只显示主线，日期文件保留全部 INFO 及以上日志。"""
     root.joinpath("logs").mkdir(exist_ok=True)
-    file_fmt = logging.Formatter(
-        "%(asctime)s %(levelname)-7s [%(name)s] %(message)s", "%H:%M:%S"
-    )
+    formatter = WorkerConsoleFormatter()
     console = logging.StreamHandler()
     console.setLevel(logging.INFO)
-    console.setFormatter(WorkerConsoleFormatter())
+    console.setFormatter(formatter)
     console.addFilter(WorkerConsoleFilter())
     file_handler = DailyFileHandler(root / "logs", backup_count=10)
-    file_handler.setLevel(logging.DEBUG)
-    file_handler.setFormatter(file_fmt)
+    file_handler.setLevel(logging.INFO)
+    file_handler.setFormatter(formatter)
     root_logger = logging.getLogger()
     root_logger.setLevel(logging.DEBUG)
     logging.getLogger("urllib3").setLevel(logging.WARNING)
@@ -150,7 +141,7 @@ def main():
         args=(events, pins["learn_pin"]),
         daemon=True,
     ).start()
-    logger.debug("GPIO 监听已启动（出发位 / 停车位 / 学习按钮）")
+    logger.debug("GPIO 监听已启动（出发位 / 学习按钮）")
 
     threading.Thread(
         target=uplink.poll, args=(config, events), daemon=True

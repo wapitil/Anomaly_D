@@ -1,15 +1,13 @@
-"""GPIO 原语与生产状态灯：出发位 / 停车位 / 学习按钮 / 报警器 / 三色灯。
+"""GPIO 原语与生产状态灯：出发位 / 学习按钮 / 报警器 / 三色灯。
 
-引脚编号由配置传入，Hobot.GPIO 延迟导入，方便在 PC 上做语法检查。
-边沿方向与去重逻辑沿用板端验证过的方案：两个传感器都注册双边沿，
-回调里按电平判方向，同一引脚连续触发只认第一次。
+出发位上升沿记录出发时刻，下降沿表示回到原位。
 
 三色灯低电平点亮，红绿同亮混为黄色；生产中由 dispatcher 按显示状态
 驱动（检测中绿常亮、采集中绿闪、异常红闪、停机红常亮、未检测不亮）。
 """
 
 import logging
-import threading
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +40,6 @@ def setup(pins):
 
     gpio.setup(int(pins["learn_pin"]), gpio.IN)
     gpio.setup(int(pins["start_pin"]), gpio.IN)
-    gpio.setup(int(pins["stop_pin"]), gpio.IN)
     gpio.setup(int(pins["alarm_pin"]), gpio.OUT, initial=gpio.LOW)
 
     global _light_pins
@@ -57,10 +54,9 @@ def setup(pins):
             gpio.setup(pin, gpio.OUT, initial=gpio.HIGH)
 
     logger.debug(
-        "GPIO 就绪：学习=%s 出发=%s 停车=%s 报警=%s 灯=%s",
+        "GPIO 就绪：学习=%s 出发=%s 报警=%s 灯=%s",
         pins["learn_pin"],
         pins["start_pin"],
-        pins["stop_pin"],
         pins["alarm_pin"],
         "有" if _light_pins else "无",
     )
@@ -132,47 +128,24 @@ def tick_lights():
 
 
 def start_position_monitor(event_queue, pins):
-    """注册出发/到达监听；事件写入队列，无常驻轮询线程。"""
+    """低电平到位，高电平出发。启动时若在途中，等待下一次出发。"""
     gpio = _gpio()
-    start_pin, stop_pin = int(pins["start_pin"]), int(pins["stop_pin"])
-    if start_pin == stop_pin:
-        raise ValueError("出发位和停车位不能使用同一个引脚")
+    pin = int(pins["start_pin"])
+    last = gpio.input(pin)
 
-    last_position = None
-    lock = threading.Lock()
-    labels = {
-        start_pin: (
-            "出发",
-            "出发位触发（PIN %s）",
-            "出发位重复触发（PIN %s），忽略",
-        ),
-        stop_pin: (
-            "到达",
-            "停车位触发（PIN %s）",
-            "返程触发（PIN %s），忽略",
-        ),
-    }
-
-    def on_edge(pin):
-        nonlocal last_position
-        event, message, skip = labels[pin]
-        level = gpio.input(pin)
-        if pin == start_pin:
-            if not level:
-                return
-        elif level:
+    def on_edge(channel):
+        nonlocal last
+        level = gpio.input(channel)
+        if level == last:
             return
-        with lock:
-            if pin == last_position:
-                logger.debug(skip, pin)
-                return
-            last_position = pin
-        logger.debug(message, pin)
-        event_queue.put(event)
+        last = level
+        if level:
+            event_queue.put(("出发", time.monotonic()))
+        else:
+            event_queue.put("到达")
+        logger.debug("出发位 PIN %s 电平=%s", channel, level)
 
-    gpio.add_event_detect(start_pin, gpio.BOTH, callback=on_edge, bouncetime=200)
-    gpio.add_event_detect(stop_pin, gpio.BOTH, callback=on_edge, bouncetime=500)
-    logger.debug("位置监听已就绪：出发 PIN %s，停车 PIN %s", start_pin, stop_pin)
+    gpio.add_event_detect(pin, gpio.BOTH, callback=on_edge, bouncetime=200)
 
 
 def monitor_learn_button(event_queue, pin):

@@ -12,7 +12,6 @@
   "gpio": {
     "learn_pin": 7,
     "start_pin": 3,
-    "stop_pin": 5,
     "alarm_pin": 15,
     "rgb_red_pin": 11,
     "rgb_green_pin": 13,
@@ -23,20 +22,21 @@
     "constants": "models/current/postprocess.npz"
   },
   "detect": {
-    "threshold": 0.9,
+    "threshold": 0.8,
     "resize": "area",
     "nv12_mode": "i420",
     "mask": {
       "corner_height": 0,
       "corner_width": 0,
-      "border": 40
+      "border": 20,
+      "top": 50
     },
     "bright_spot": {
       "delta": 20,
       "radius": 5
     },
     "test_mode": {
-      "enabled": true,
+      "enabled": false,
       "sample_interval": 1.0,
       "report_interval": 30.0
     },
@@ -48,7 +48,8 @@
   },
   "timing": {
     "tick": 0.1,
-    "frame_interval": 0.2
+    "frame_interval": 0.2,
+    "detect_duration": 15.0
   },
   "paths": {
     "data_dir": "data"
