@@ -19,7 +19,6 @@ import time
 import uplink
 from device import device_gpio as gpio
 from run_worker import InferWorker
-from task_detection.archive import archive_result
 
 logger = logging.getLogger(__name__)
 
@@ -70,9 +69,8 @@ class Dispatcher:
         self.phase = "idle"
         self.last_phase = None
         self.anomaly = None
-        self.seen_result_at = 0.0
-        self.seen_note_at = 0.0
 
+        self.stopped_at = 0.0
         self.status_queue = queue.Queue()
         threading.Thread(
             target=self._status_loop, daemon=True, name="status-upload"
@@ -90,10 +88,7 @@ class Dispatcher:
         # 异常结论的分数并入状态行，避免同一次检出打两条日志
         detail = ""
         if self.phase == "alert" and self.anomaly is not None:
-            detail = " (score=%.6f threshold=%.2f)" % (
-                self.anomaly["score"],
-                self.anomaly["threshold"],
-            )
+            detail = " (score=%.6f threshold=%.2f)" % self.anomaly
         if self.last_phase is None:
             logger.info("[状态] %s%s", PHASE_LABELS[self.phase], detail)
         else:
@@ -102,12 +97,12 @@ class Dispatcher:
         color, blink = LIGHTS[self.phase]
         gpio.set_color(color)
         gpio.set_blink(blink)
-        self.status_queue.put(PHASE_STATUS[self.phase])
+        if self.phase != "alert":
+            self.status_queue.put(self.phase)
 
     def step(self):
-        self._drain_events()
         self._read_notes()
-        self._read_result()
+        self._drain_events()
         self._sync_phase()
         self._sync_state()
         gpio.tick_lights()
@@ -129,41 +124,82 @@ class Dispatcher:
 
     # ---- 1. 事件 ----
     def _drain_events(self):
+        batch = []
         while True:
             try:
                 event = self.events.get_nowait()
             except queue.Empty:
-                return
+                break
+            if event == "停机" or (isinstance(event, tuple) and event and event[0] == "停机"):
+                self._handle_event(event)
+            else:
+                batch.append(event)
+        for event in batch:
             self._handle_event(event)
 
     def _handle_event(self, event):
-        if event == "停机":
-            if self.phase == "stop":
+        requested = None
+        ids = None
+        if isinstance(event, tuple) and event and event[0] in ("停机", "复机", "误报", "超时"):
+            if len(event) == 4:
+                event, requested, alarm_id, event_id = event
+                if all(isinstance(v, str) and v.strip() for v in (alarm_id, event_id)):
+                    ids = (alarm_id, event_id)
+            elif len(event) == 2:
+                event, requested = event
+            else:
                 return
-            if self.anomaly is not None:
-                archive_result(self.anomaly, self.stop_dir)
-                self.anomaly = None
-            self.worker.switch(None)
-            if self.phase == "collecting":
-                logger.warning("[采集] 停机中止采集，需重新发起")
-            gpio.alarm_on(self.alarm_pin)
+        if event == "超时":
+            logger.warning("[裁决] 暂不支持超时结案，保留当前状态")
+            return
+        if event == "停机":
+            self.stopped_at = time.monotonic()
+            if self.phase == "stop":
+                if ids != self.stop_ids:
+                    self.stop_ids = None
+                return
+            with self.worker.control:
+                pending = self.worker.pending
+                self.stop_ids = ids
+                if pending is not None:
+                    if ids and (ids[1] != pending.get("event_id") or
+                                pending.get("alarm_id") not in (None, ids[0])):
+                        self.stop_ids = None
+                    pending["closed"] = True
+            collecting = self.phase == "collecting"
             self.phase = "stop"
+            gpio.alarm_on(self.alarm_pin)
+            self.worker.switch(None, self.stop_dir)
+            self.anomaly = None
+            if collecting:
+                logger.warning("[采集] 停机中止采集，需重新发起")
             return
 
-        if event == "复机":
-            if self.phase == "collecting":
-                logger.warning("[采集] 忽略复机命令（正在采集）")
+        if event in ("复机", "误报"):
+            self._read_notes()
+            if (ids is None or type(requested) not in (int, float)
+                    or not self.stopped_at < requested <= time.monotonic()):
                 return
-            if self.anomaly is not None:
-                archive_result(self.anomaly, self.false_dir)
-                self.anomaly = None
-            gpio.alarm_off(self.alarm_pin)
-            if self.phase in ("stop", "idle"):
-                logger.debug("收到复机命令，重建检测任务")
-                self.worker.switch("inspect")
+            if self.phase == "alert":
+                with self.worker.control:
+                    pending = self.worker.pending
+                    if (not pending or pending.get("closed") or requested <= pending["opened"]
+                            or ids != (pending.get("alarm_id"), pending.get("event_id"))):
+                        return
+                    pending["closed"] = True
+            elif self.phase == "stop":
+                if event != "复机" or ids != self.stop_ids:
+                    return
             else:
+                return
+            self.anomaly = None
+            gpio.alarm_off(self.alarm_pin)
+            if self.phase in ("stop", "idle") or not self.worker.task_name:
+                logger.debug("收到复机命令，重建检测任务")
+                self.worker.switch("inspect", self.false_dir)
+            elif self.phase == "alert":
                 logger.debug("收到复机命令，恢复被暂停的本趟")
-                self.worker.resume_trip()
+                self.worker.resume_trip(self.false_dir)
             self.phase = "running"
             return
 
@@ -175,7 +211,8 @@ class Dispatcher:
             if self.phase != "running":
                 logger.warning("[采集] 忽略采集请求（状态：%s）", self.phase)
                 return
-            self.worker.switch("collect")
+            if not self.worker.switch("collect"):
+                return
             self.phase = "collecting"
             logger.info("[采集] 收到学习请求，等待车离开出发位开始采集")
             return
@@ -184,35 +221,51 @@ class Dispatcher:
 
     # ---- 2. 通知 ----
     def _read_notes(self):
-        if self.worker.note_at == self.seen_note_at:
-            return
-        self.seen_note_at = self.worker.note_at
-        kind, payload = self.worker.note
-
-        if kind == "collect_done":
-            self.phase = "idle"
-            logger.debug("正常图采集完成，回到检测")
-        elif kind == "task_error":
-            logger.error("[任务] 出错，回到未检测：%s", payload)
-            if self.phase != "stop":
+        while True:
+            try:
+                generation, kind, payload = self.worker.notes.get_nowait()
+            except queue.Empty:
+                return
+            if self.phase == "stop" or generation != self.worker.generation:
+                continue
+            if kind == "collect_done" and self.phase == "collecting":
                 self.phase = "idle"
-
-    # ---- 3. 结论 ----
-    def _read_result(self):
-        if self.worker.result_at == self.seen_result_at:
-            return
-        self.seen_result_at = self.worker.result_at
-        if self.phase in ("stop", "collecting"):
-            return
-        self.anomaly = self.worker.result
-        self.phase = "alert"
+            elif kind == "task_error":
+                logger.error("[任务] %s", payload)
+                if self.phase != "alert":
+                    self.phase = "idle"
+            elif kind == "alert" and self.phase in ("idle", "running"):
+                self.anomaly = payload
+                self.phase = "alert"
 
     # ---- 4. 状态上报（后台线程） ----
     def _status_loop(self):
         """后台消费状态队列并上报；网络请求不阻塞主循环。"""
         while True:
-            status = self.status_queue.get()
             try:
-                uplink.post_status(self.config, status)
+                try:
+                    phase = self.status_queue.get(timeout=0.5)
+                except queue.Empty:
+                    phase = None
+                pending = self.worker.pending
+                if phase is not None and phase == self.phase and (
+                        phase == "stop" or pending is None):
+                    uplink.post_status(self.config, PHASE_STATUS[phase])
+                if not pending or not pending.get("ready") or pending.get("uploaded"):
+                    continue
+
+                def current():
+                    return (self.worker.pending is pending and not pending.get("closed")
+                            and self.phase == "alert")
+
+                if not current() or time.monotonic() < pending.get("retry_at", 0):
+                    continue
+                try:
+                    pending["uploaded"] = uplink.post_alarm(
+                        self.config, pending["files"][1], pending["captured_at"],
+                        event_id=pending["event_id"], current=current, pending=pending,
+                    )
+                finally:
+                    pending["retry_at"] = time.monotonic() + 60
             except Exception:
                 logger.exception("[状态] 上报线程异常")

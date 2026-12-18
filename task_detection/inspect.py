@@ -6,8 +6,7 @@ stop_stream，避免空闲期空转 BPU。串行模式下这些调用都是空�
 
 import logging
 import time
-
-import uplink
+import uuid
 
 from task_detection.archive import append_test_record, archive_result
 from task_detection.base import Task
@@ -111,15 +110,20 @@ class InspectTask(Task):
             return None
 
         if is_anomaly:
-            self.detector.stop_stream()
-            self.detector.save_pending(result, self.pending_dir)
-            # 上传原图与异常区域图组成的二联图。
-            uplink.post_alarm(
-                self.config, result["files"][1], result["captured_at"]
-            )
+            now = time.monotonic()
+            result.update(event_id=uuid.uuid4().hex, opened=now)
             self.paused = True
+            self.detector.stop_stream()
             return result
         return None
+
+    def report(self, result):
+        try:
+            self.detector.save_pending(result, self.pending_dir)
+        except Exception as exc:
+            logger.error("[检测] 留证失败：%s", exc)
+            return
+        result["ready"] = True
 
     def resume(self):
         if self.paused:

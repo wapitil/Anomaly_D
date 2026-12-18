@@ -11,6 +11,7 @@ from pathlib import Path
 from queue import Empty, Queue
 
 from config import Config
+from task_detection.archive import archive_result
 from task_detection.base import Task
 from task_detection.collect import CollectTask
 from task_detection.inspect import InspectTask
@@ -30,22 +31,28 @@ class InferWorker(threading.Thread):
         self.task: Task | None = None
         self.task_name: str | None = None
         self.task_kind: str | None = None
-        self.result = None
-        self.result_at = 0.0
-        self.note = None
-        self.note_at = 0.0
+        self.notes = Queue()
+        self.generation = 0
+        self.active_generation = 0
+        self.pending = None
+        self.control = threading.Lock()
         self.next_tick = 0.0
         self.duration = float(config["timing"]["detect_duration"])
 
     # ---- 主循环调用的接口 ----
-    def switch(self, name):
-        self.commands.put(("switch", name))
+    def switch(self, name, target=None):
+        with self.control:
+            if name == "collect" and self.pending is not None:
+                return False
+            self.generation += 1
+            self.commands.put(("switch", (self.generation, name, target)))
+            return True
 
     def send_event(self, event):
         self.commands.put(("event", event))
 
-    def resume_trip(self):
-        self.commands.put(("resume", None))
+    def resume_trip(self, target):
+        self.commands.put(("resume", target))
 
     def shutdown(self, timeout=5.0):
         self.commands.put(("shutdown", None))
@@ -61,11 +68,19 @@ class InferWorker(threading.Thread):
                 break
             try:
                 if command == "switch":
-                    self._switch(payload)
+                    generation, name, target = payload
+                    if target is not None:
+                        self._archive(target)
+                    if name is not None and generation != self.generation:
+                        continue
+                    self.active_generation = generation
+                    self._switch(name)
                 elif command == "event":
                     self._forward_event(payload)
                 elif command == "resume":
-                    self._resume()
+                    self._archive(payload)
+                    if self.active_generation == self.generation:
+                        self._resume()
                 self._tick_if_due()
             except Exception as exc:
                 # 最后防线：连命令处理都兜不住时报一次 task_error 再退出线程
@@ -108,6 +123,8 @@ class InferWorker(threading.Thread):
         logger.debug("[任务] %s → %s", old or "未检测", task.name)
 
     def _forward_event(self, event):
+        if self.active_generation != self.generation:
+            return
         if self.task is None:
             logger.debug("收到位置事件但没有活动任务，忽略: %s", event)
             return
@@ -127,6 +144,17 @@ class InferWorker(threading.Thread):
         elif self.task_kind == "inspect" and event == "出发":
             self.next_tick = time.monotonic()
 
+    def _archive(self, target):
+        result = self.pending
+        if result is None:
+            return
+        try:
+            archive_result(result, target)
+        except Exception as exc:
+            logger.error("[检测] 归档失败：%s", exc)
+        finally:
+            self.pending = None
+
     def _resume(self):
         if self.task is not None and hasattr(self.task, "resume"):
             self.task.resume()
@@ -142,7 +170,8 @@ class InferWorker(threading.Thread):
                 self._set_note("task_error", f"采集收尾失败: {exc}")
             else:
                 self._set_note("collect_done", None)
-        self._switch("inspect")
+        if self.active_generation == self.generation:
+            self._switch("inspect")
 
     def _close_task(self):
         if self.task is not None:
@@ -159,7 +188,7 @@ class InferWorker(threading.Thread):
     # ---- 周期执行 ----
     def _tick_if_due(self):
         task = self.task
-        if task is None:
+        if task is None or self.active_generation != self.generation:
             return
         now = time.monotonic()
         if task.trip_active and now >= task.deadline:
@@ -180,9 +209,13 @@ class InferWorker(threading.Thread):
             self.next_tick = time.monotonic() + interval
 
         if result is not None:
-            self.result = result
-            self.result_at = time.monotonic()
+            with self.control:
+                if self.active_generation != self.generation:
+                    return
+                self.pending = result
+                self._set_note("alert", (result["score"], result["threshold"]))
+            # 留证与后续裁决归档串行，网络上传由后台执行。
+            task.report(result)
 
     def _set_note(self, kind, payload):
-        self.note = (kind, payload)
-        self.note_at = time.monotonic()
+        self.notes.put((self.active_generation, kind, payload))

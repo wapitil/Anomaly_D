@@ -26,9 +26,10 @@ import requests
 
 logger = logging.getLogger(__name__)
 
-# false_alarm/resume 都回到"复机"（续检），区别由 dispatcher 按当前状态处理
+# 服务器命令 → dispatcher 认识的事件（与 GPIO 按钮同一套中文字符串）
 COMMAND_EVENT = {
-    "false_alarm": "复机",
+    "false_alarm": "误报",
+    "timeout": "超时",
     "stop": "停机",
     "resume": "复机",
 }
@@ -153,14 +154,11 @@ def ensure_bound(config):
         time.sleep(float(server["poll_interval"]))
 
 
-def post_alarm(config, image, captured_at=None):
-    """上报一张异常图：event_id(UUID) + mac + captured_at(ISO8601) + image。
-
-    成功返回 True；失败只记日志返回 False——证据已落本地，不重试也不丢。
-    """
+def post_alarm(config, image, captured_at=None, *, event_id=None, current=None, pending=None):
+    """同一异常的重试沿用首次事件号。"""
     server = config["server"]
     data = {
-        "event_id": uuid.uuid4().hex,
+        "event_id": event_id or uuid.uuid4().hex,
         "captured_at": captured_at or datetime.now().isoformat(timespec="seconds"),
     }
     stream = None
@@ -170,6 +168,8 @@ def post_alarm(config, image, captured_at=None):
         data["ip"] = _ip(config)
         data["machine_id"] = server["machine_id"]
         stream = open(image, "rb")
+        if current is not None and not current():
+            return False
         resp = requests.post(
             server["base_url"] + server["report_path"],
             headers=_headers(), allow_redirects=False,
@@ -178,6 +178,13 @@ def post_alarm(config, image, captured_at=None):
             timeout=server["timeout"],
         )
         ok = 200 <= resp.status_code < 300
+        if ok:
+            body = resp.json()
+            ok = (isinstance(body, dict) and body.get("code") == 0
+                  and str(body.get("machine_id")) == str(server["machine_id"])
+                  and body.get("event_id") == data["event_id"] and bool(body.get("alarm_id")))
+            if ok and pending is not None:
+                pending["alarm_id"] = body["alarm_id"]
         if ok:
             logger.info("[上报] 异常图片已提交: %s", Path(image).name)
         else:
@@ -239,7 +246,7 @@ def fetch_command(config):
         seq = data.get("command_seq")
         if type(seq) is not int or seq < 0:
             return None, None
-        return data.get("command"), seq
+        return data, seq
     except (requests.RequestException, OSError, ValueError):
         return None, None
 
@@ -293,11 +300,13 @@ def poll(config, events):
     interval = float(server["poll_interval"])
     last_seq = None
     while True:
-        command, seq = fetch_command(config)
-        if seq is not None and seq != last_seq:
+        requested = time.monotonic()
+        data, seq = fetch_command(config)
+        if seq is not None and (last_seq is None or seq > last_seq):
+            command = data.get("command")
             last_seq = seq
-            event = COMMAND_EVENT.get(command)
-            if event:
+            event = COMMAND_EVENT.get(command) if isinstance(command, str) else None
+            if event and (command == "stop" or (data.get("alarm_id") and data.get("event_id"))):
                 logger.info("[网络] 收到命令 %s (seq=%s)", command, seq)
-                events.put(event)
+                events.put((event, requested, data.get("alarm_id"), data.get("event_id")))
         time.sleep(interval)
