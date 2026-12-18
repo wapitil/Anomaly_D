@@ -70,6 +70,8 @@ class Dispatcher:
         self.last_phase = None
         self.anomaly = None
 
+        self.executed = None
+        self.latest = None
         self.stopped_at = 0.0
         self.status_queue = queue.Queue()
         threading.Thread(
@@ -144,28 +146,57 @@ class Dispatcher:
             self._handle_event(event)
 
     def _handle_event(self, event):
-        requested = None
-        ids = None
         if isinstance(event, tuple) and event and event[0] in ("停机", "复机", "误报", "超时"):
-            if len(event) == 4:
-                event, requested, alarm_id, event_id = event
-                if all(isinstance(v, str) and v.strip() for v in (alarm_id, event_id)):
-                    ids = (alarm_id, event_id)
-            elif len(event) == 2:
-                event, requested = event
-            else:
+            if len(event) != 3:
                 return
+            action, requested, key = event
+            device, mid, seq, alarm, eid = key
+            if (device != uplink._device_id() or mid != int(self.config["server"]["machine_id"])
+                    or not 0 < requested <= time.monotonic() or seq <= 0):
+                return
+            if self.latest and (seq < self.latest[2] or (seq == self.latest[2] and key != self.latest)):
+                return
+            if key != self.executed:
+                with self.worker.control:
+                    pending = self.worker.pending
+                    if pending and not pending.get("closed"):
+                        if eid != pending["event_id"]:
+                            return
+                        if pending.get("alarm_id") is None:
+                            pending["early_decision"] = event
+                            self.latest = key
+                            return
+                        if alarm != pending["alarm_id"]:
+                            return
+                    elif action == "停机" and not eid.startswith("manual-stop-"):
+                        return
+                self.latest = key
+                try:
+                    if not self._apply(action, requested, (alarm, eid)):
+                        return
+                except Exception:
+                    logger.exception("报警输出执行失败，等待重试")
+                    return
+                self.executed = key
+            self.status_queue.put(key)
+            return
+        self._apply(event, None, None)
+
+    def _apply(self, event, requested, ids):
         if event == "超时":
             logger.warning("[裁决] 暂不支持超时结案，保留当前状态")
             return
         if event == "停机":
             self.stopped_at = time.monotonic()
             if self.phase == "stop":
+                if ids is not None:
+                    return
                 if ids != self.stop_ids:
                     self.stop_ids = None
                 return
             with self.worker.control:
                 pending = self.worker.pending
+                gpio.alarm_on(self.alarm_pin)
                 self.stop_ids = ids
                 if pending is not None:
                     if ids and (ids[1] != pending.get("event_id") or
@@ -174,12 +205,11 @@ class Dispatcher:
                     pending["closed"] = True
             collecting = self.phase == "collecting"
             self.phase = "stop"
-            gpio.alarm_on(self.alarm_pin)
             self.worker.switch(None, self.stop_dir)
             self.anomaly = None
             if collecting:
                 logger.warning("[采集] 停机中止采集，需重新发起")
-            return
+            return True
 
         if event in ("复机", "误报"):
             self._read_notes()
@@ -193,20 +223,17 @@ class Dispatcher:
                     if (not pending or pending.get("closed")
                             or ids[1] != pending.get("event_id")):
                         return
-                    if pending.get("alarm_id") is None:
-                        # 轮询已去重，回执到达后仅在这张报警上重放。
-                        pending["early_decision"] = (event, requested, *ids)
-                        return
                     if ids[0] != pending["alarm_id"]:
                         return
+                    gpio.alarm_off(self.alarm_pin)
                     pending["closed"] = True
             elif self.phase == "stop":
                 if event != "复机" or ids != self.stop_ids or requested <= self.stopped_at:
                     return
+                gpio.alarm_off(self.alarm_pin)
             else:
                 return
             self.anomaly = None
-            gpio.alarm_off(self.alarm_pin)
             if self.phase in ("stop", "idle") or not self.worker.task_name:
                 logger.debug("收到复机命令，重建检测任务")
                 self.worker.switch("inspect", self.false_dir)
@@ -214,7 +241,7 @@ class Dispatcher:
                 logger.debug("收到复机命令，恢复被暂停的本趟")
                 self.worker.resume_trip(self.false_dir)
             self.phase = "running"
-            return
+            return True
 
         if self.phase == "stop":
             logger.debug("设备停机中，忽略事件: %s", event)
@@ -260,6 +287,10 @@ class Dispatcher:
                     phase = self.status_queue.get(timeout=0.5)
                 except queue.Empty:
                     phase = None
+                if isinstance(phase, tuple):
+                    if phase == self.executed:
+                        uplink.post_output(self.config, phase)
+                    continue
                 pending = self.worker.pending
                 if phase is not None and phase == self.phase and (
                         phase == "stop" or pending is None):

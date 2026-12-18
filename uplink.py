@@ -291,22 +291,32 @@ def query_alarm_history(config, start_time=None, *, end_time=None, status=None,
     return {k: data[k] for k in fields}
 
 
-def poll(config, events):
-    """1 秒轮询；命令按 command_seq 去重，只在变化时转成事件塞进 events。
-
-    seq 与上次相同就不重复执行（服务器命令会一直挂着，靠 seq 判断新命令）。
-    """
+def post_output(config, key):
     server = config["server"]
-    interval = float(server["poll_interval"])
-    last_seq = None
+    device, mid, seq, alarm, event = key
+    try:
+        response = requests.post(server["base_url"] + "/api/v1/weaving/command/ack",
+            headers=_headers(), allow_redirects=False, timeout=server["timeout"],
+            json=dict(device_id=device, machine_id=mid, command_seq=seq,
+                      alarm_id=alarm, event_id=event, output_executed=True))
+        if 200 <= response.status_code < 300:
+            body = response.json()
+            return isinstance(body, dict) and body.get("code") == 0 and body.get("output_executed") is True
+    except (requests.RequestException, OSError, ValueError):
+        logger.warning("输出回执发送失败，等待重试")
+    return False
+
+
+def poll(config, events):
+    """未确认的输出重投，由调度器按执行结果去重。"""
+    interval = float(config["server"]["poll_interval"])
     while True:
         requested = time.monotonic()
         data, seq = fetch_command(config)
-        if seq is not None and (last_seq is None or seq > last_seq):
+        if seq and data.get("output_executed") is not True:
             command = data.get("command")
-            last_seq = seq
             event = COMMAND_EVENT.get(command) if isinstance(command, str) else None
-            if event and (command == "stop" or (data.get("alarm_id") and data.get("event_id"))):
-                logger.info("[网络] 收到命令 %s (seq=%s)", command, seq)
-                events.put((event, requested, data.get("alarm_id"), data.get("event_id")))
+            if event and all(isinstance(data.get(k), str) and data[k].strip() for k in ("alarm_id", "event_id")):
+                key = (data["device_id"], int(data["machine_id"]), seq, data["alarm_id"], data["event_id"])
+                events.put((event, requested, key))
         time.sleep(interval)
