@@ -104,8 +104,12 @@ def _register(config):
             headers=_headers(), allow_redirects=False,
             timeout=server["timeout"],
         )
-    except requests.RequestException:
+    except requests.exceptions.SSLError:
+        return '注册证书错误', None, None
+    except (requests.ConnectionError, requests.Timeout):
         return "注册网络请求失败", None, None
+    except requests.RequestException:
+        return '注册请求无效', None, None
     if resp.status_code in (401, 403):
         return "注册鉴权被拒绝", None, None
     if not 200 <= resp.status_code < 300:
@@ -118,7 +122,7 @@ def _register(config):
         return "注册响应格式错误", None, None
     if data.get("code") in (401, 403, "401", "403"):
         return "注册鉴权被拒绝", None, None
-    if data.get("code") != 0 or data.get("bound") not in (True, False):
+    if type(data.get('code')) is not int or data['code'] != 0 or type(data.get('bound')) is not bool:
         return "注册业务错误或缺少绑定状态", None, None
     if data.get("device_id") != _device_id():
         return "注册响应缺少设备编号或编号不符", None, None
@@ -139,19 +143,38 @@ def ensure_bound(config):
     logger.info("[网络] 等待前端绑定（设备=%s IP=%s）", _device_id()[:12], _ip(config))
     last_log = float("-inf")
     while True:
-        try:
-            reason, mid, name = _register(config)
-        except OSError as exc:
-            reason = str(exc)
+        reason, mid, name = _register(config)
+        journal = config.journal
+        cached = journal.data['mid']
+        if server.get('machine_id') and str(server['machine_id']) != (mid or cached):
+            journal.reject('配置机台不符')
         if reason is None:
-            config.data["server"].update(machine_id=mid, machine_name=name)
+            journal.bind(mid)
+            server.update(machine_id=mid, machine_name=name)
             logger.info("[网络] 已绑定机台: %s (%s)", name, mid)
             return mid
+        if reason == '注册网络请求失败' and cached and journal.data['valid']:
+            server.update(machine_id=cached)
+            logger.warning('服务不可达，仅使用已确认的本机绑定进行本地检测')
+            return cached
+        if cached and reason != '注册网络请求失败':
+            journal.reject(reason)
         now = time.monotonic()
         if now - last_log >= 60:
             logger.warning("[网络] %s，等待重试", reason)
             last_log = now
         time.sleep(float(server["poll_interval"]))
+
+
+def _check_auth(config, response):
+    if not hasattr(config, 'journal'):
+        return
+    if response.status_code in (401, 403):
+        config.journal.reject('设备鉴权被拒绝')
+    if 200 <= response.status_code < 300:
+        body = response.json()
+        if isinstance(body, dict) and str(body.get('code')) in ('401', '403'):
+            config.journal.reject('业务鉴权被拒绝')
 
 
 def post_alarm(config, image, captured_at=None, *, event_id=None, current=None, pending=None):
@@ -177,6 +200,7 @@ def post_alarm(config, image, captured_at=None, *, event_id=None, current=None, 
             files={"image": stream},
             timeout=server["timeout"],
         )
+        _check_auth(config, resp)
         ok = 200 <= resp.status_code < 300
         if ok:
             body = resp.json()
@@ -211,6 +235,7 @@ def post_status(config, status):
             json={"device_id": _device_id(), "mac": _mac(), "ip": _ip(config), "status": status, "machine_id": int(server["machine_id"])},
             timeout=server["timeout"],
         )
+        _check_auth(config, resp)
         if not 200 <= resp.status_code < 300:
             logger.warning(
                 "[状态] 上报 %s 失败: HTTP %s %s",
@@ -235,6 +260,8 @@ def fetch_command(config):
             timeout=server["timeout"],
         )
         if not 200 <= resp.status_code < 300:
+            if hasattr(config, 'journal'):
+                config.journal.reject(f'轮询失败 HTTP {resp.status_code}')
             return None, None
         data = resp.json()
         mid = server.get("machine_id")
@@ -242,11 +269,23 @@ def fetch_command(config):
                 or data.get("bound") is not True or not mid
                 or str(data.get("machine_id")) != str(mid)
                 or data.get("device_id") != _device_id()):
+            if hasattr(config, 'journal'):
+                config.journal.reject('轮询绑定无效')
             return None, None
         seq = data.get("command_seq")
         if type(seq) is not int or seq < 0:
+            if hasattr(config, 'journal'):
+                config.journal.reject('命令序号无效')
             return None, None
+        if hasattr(config, 'journal') and (type(data.get('output_executed')) is not bool
+                or data.get('command') not in (*COMMAND_EVENT, 'none')
+                or (data.get('command') == 'stop') != (data.get('status') == 'stopped')):
+            config.journal.reject('命令状态无效')
         return data, seq
+    except (requests.exceptions.SSLError, ValueError):
+        if hasattr(config, 'journal'):
+            config.journal.reject('轮询证书或响应无效')
+        return None, None
     except (requests.RequestException, OSError, ValueError):
         return None, None
 
@@ -299,6 +338,7 @@ def post_output(config, key):
             headers=_headers(), allow_redirects=False, timeout=server["timeout"],
             json=dict(device_id=device, machine_id=mid, command_seq=seq,
                       alarm_id=alarm, event_id=event, output_executed=True))
+        _check_auth(config, response)
         if 200 <= response.status_code < 300:
             body = response.json()
             return isinstance(body, dict) and body.get("code") == 0 and body.get("output_executed") is True
@@ -311,9 +351,23 @@ def poll(config, events):
     """未确认的输出重投，由调度器按执行结果去重。"""
     interval = float(config["server"]["poll_interval"])
     while True:
+        journal = config.journal
+        if not journal.online:
+            reason, mid, _ = _register(config)
+            if reason == '注册网络请求失败':
+                time.sleep(interval)
+                continue
+            if reason:
+                journal.reject(reason)
+            journal.bind(mid)
         requested = time.monotonic()
         data, seq = fetch_command(config)
-        if seq and data.get("output_executed") is not True:
+        if data is None:
+            journal.online = False
+        elif seq and (data.get('output_executed') is False or
+                      (data.get('command') == 'stop' and not journal.data['stop'])):
+            if data.get('command') == 'resume' and data.get('status') != 'detecting':
+                journal.reject('复机状态无效')
             command = data.get("command")
             event = COMMAND_EVENT.get(command) if isinstance(command, str) else None
             if event and all(isinstance(data.get(k), str) and data[k].strip() for k in ("alarm_id", "event_id")):

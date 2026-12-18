@@ -16,6 +16,7 @@ from pathlib import Path
 from queue import Queue
 
 import uplink
+from recovery import Journal
 
 from config import load_config
 from device import device_gpio as gpio
@@ -129,9 +130,22 @@ def main():
     config = load_config(args.config)
     logger.debug("配置已加载: %s", config.path)
 
-    # 绑定是第一步：绑不上就停在这里，不装配检测、不开始检测
+    pins = config['gpio']
+    gpio.setup(pins)
     try:
+        directory = (Path.home() / '.local/state/weaving').resolve()
+        if directory.is_relative_to('/tmp') or directory.is_relative_to('/var/tmp'):
+            raise RuntimeError('禁止将生产状态保存在临时目录')
+        config.journal = journal = Journal(directory, uplink._device_id(), config['server']['base_url'])
         uplink.ensure_bound(config)
+        if journal.online:
+            data, seq = uplink.fetch_command(config)
+            if data is None:
+                raise RuntimeError('启动时无法核对停机状态，保持保护输出')
+            if data.get('command') == 'stop' or data.get('status') == 'stopped':
+                journal.restore_stop(data, seq)
+        if journal.data['stop'] is None:
+            gpio.alarm_off(pins['alarm_pin'])
     except KeyboardInterrupt:
         logger.info("[系统] 已退出（尚未开始检测）")
         return
@@ -142,8 +156,6 @@ def main():
 
     worker.start()
 
-    pins = config["gpio"]
-    gpio.setup(pins)
     gpio.start_position_monitor(events, pins)
     threading.Thread(
         target=gpio.monitor_learn_button,
@@ -152,20 +164,27 @@ def main():
     ).start()
     logger.debug("GPIO 监听已启动（出发位 / 学习按钮）")
 
-    threading.Thread(
+    poller = threading.Thread(
         target=uplink.poll, args=(config, events), daemon=True
-    ).start()
+    )
+    poller.start()
+    dispatcher.poller = poller
     logger.debug("服务器轮询已启动")
 
-    worker.switch("inspect")  # 默认进入检测模式
+    if dispatcher.phase != 'stop':
+        worker.switch('inspect')
     try:
         dispatcher.run()
     except KeyboardInterrupt:
         logger.info("[系统] 收到 Ctrl-C，正在退出")
+    except Exception:
+        dispatcher.phase = 'stop'
+        gpio.alarm_on(pins['alarm_pin'])
+        raise
     finally:
         dispatcher.close()
-        gpio.alarm_off(pins["alarm_pin"])
-        gpio.cleanup()
+        if dispatcher.phase != 'stop' and journal.data['valid'] and not journal.failed and not journal.data['stop']:
+            gpio.cleanup()
         logger.info("[系统] 已退出")
 
 

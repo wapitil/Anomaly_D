@@ -71,9 +71,15 @@ class Dispatcher:
         self.last_phase = None
         self.anomaly = None
 
-        self.executed = None
-        self.latest = None
+        self.journal = config.journal
+        state = self.journal.data
+        self.executed = tuple(state['executed']) if state['executed'] else None
+        self.latest = self.executed
         self.stopped_at = 0.0
+        if state['stop']:
+            self.phase = 'stop'
+            self.stop_ids = tuple(state['stop'][3:])
+            self.stopped_at = time.monotonic()
         self.status_queue = queue.Queue()
         threading.Thread(
             target=self._status_loop, daemon=True, name="status-upload"
@@ -104,6 +110,10 @@ class Dispatcher:
             self.status_queue.put(self.phase)
 
     def step(self):
+        if self.journal.failed or not self.journal.data['valid'] or not self.poller.is_alive():
+            self.phase = 'stop'
+            gpio.alarm_on(self.alarm_pin)
+            raise RuntimeError('设备身份、持久状态或轮询异常，保持保护输出')
         self._read_notes()
         self._drain_events()
         self._sync_phase()
@@ -157,6 +167,10 @@ class Dispatcher:
                 return
             if self.latest and (seq < self.latest[2] or (seq == self.latest[2] and key != self.latest)):
                 return
+            if not self.journal.data['valid'] or self.journal.failed:
+                return
+            if key == self.executed and action != self.journal.data['action']:
+                return
             if key != self.executed:
                 with self.worker.control:
                     pending = self.worker.pending
@@ -171,12 +185,17 @@ class Dispatcher:
                     elif action == "停机" and not eid.startswith("manual-stop-"):
                         return
                 self.latest = key
-                try:
+                with self.journal.lock:
+                    if not self.journal.data['valid']:
+                        return
+                    if action == '停机':
+                        if self.phase == 'stop':
+                            return
+                        self.journal.update(stop=list(key), executed=list(key), action=action, ack=True)
                     if not self._apply(action, requested, (alarm, eid)):
                         return
-                except Exception:
-                    logger.exception("报警输出执行失败，等待重试")
-                    return
+                    if action != '停机':
+                        self.journal.update(stop=None, executed=list(key), action=action, ack=True)
                 self.executed = key
             self.status_queue.put(key)
             return
@@ -191,7 +210,6 @@ class Dispatcher:
                 if (not pending or pending.get("closed") or not pending.get("uploaded")
                         or ids != (pending.get("alarm_id"), pending.get("event_id"))):
                     return
-                gpio.alarm_off(self.alarm_pin)
                 pending["closed"] = True
                 self.worker.end_trip(self.timeout_dir, time.monotonic())
             self.anomaly = None
@@ -236,10 +254,10 @@ class Dispatcher:
                         return
                     if ids[0] != pending["alarm_id"]:
                         return
-                    gpio.alarm_off(self.alarm_pin)
                     pending["closed"] = True
             elif self.phase == "stop":
-                if event != "复机" or ids != self.stop_ids or requested <= self.stopped_at:
+                if (event != '复机' or ids != self.stop_ids or requested <= self.stopped_at
+                        or not self.executed or self.latest[2] <= self.executed[2]):
                     return
                 gpio.alarm_off(self.alarm_pin)
             else:
@@ -299,8 +317,10 @@ class Dispatcher:
                 except queue.Empty:
                     phase = None
                 if isinstance(phase, tuple):
-                    if phase == self.executed:
-                        uplink.post_output(self.config, phase)
+                    if phase == self.executed and self.journal.online and uplink.post_output(self.config, phase):
+                        with self.journal.lock:
+                            if self.journal.data['executed'] == list(phase):
+                                self.journal.update(ack=False)
                     continue
                 pending = self.worker.pending
                 if phase is not None and phase == self.phase and (

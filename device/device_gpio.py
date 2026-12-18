@@ -38,9 +38,12 @@ def setup(pins):
     gpio.setwarnings(False)
     gpio.setmode(gpio.BOARD)
 
+    alarm = int(pins['alarm_pin'])
+    if any(int(value) == alarm for key, value in pins.items() if key.endswith('_pin') and key != 'alarm_pin'):
+        raise ValueError('报警脚与其他引脚冲突')
+    gpio.setup(alarm, gpio.OUT, initial=gpio.HIGH)
     gpio.setup(int(pins["learn_pin"]), gpio.IN)
     gpio.setup(int(pins["start_pin"]), gpio.IN)
-    gpio.setup(int(pins["alarm_pin"]), gpio.OUT, initial=gpio.LOW)
 
     global _light_pins
     if all(key in pins for key in ("rgb_red_pin", "rgb_green_pin", "rgb_blue_pin")):
