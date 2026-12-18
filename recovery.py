@@ -72,6 +72,30 @@ class Journal:
                 raise
             self.data = state
 
+    def remember(self, result):
+        with self.lock:
+            eid = result['event_id']
+            files = [str(Path(path).resolve()) for path in result['files']]
+            record = dict(files=files, captured_at=result['captured_at'], alarm_id=None)
+            self.update(alarms={**self.data['alarms'], eid: record})
+
+    def receipt(self, eid, alarm):
+        with self.lock:
+            records = self.data['alarms'].copy()
+            if eid not in records:
+                return
+            if not isinstance(alarm, str) or not alarm.strip() or records[eid]['alarm_id'] not in (None, alarm):
+                self.reject('同一事件的报警编号不一致')
+            records[eid] = dict(records[eid], alarm_id=alarm)
+            self.update(alarms=records)
+
+    def finish(self, key, action):
+        with self.lock:
+            records = self.data['alarms'].copy()
+            records.pop(key[4], None)
+            self.update(alarms=records, executed=list(key), action=action, ack=True,
+                        stop=list(key) if action == '停机' else None)
+
     def restore_stop(self, data, seq):
         ids = [data.get('alarm_id'), data.get('event_id')]
         key = [self.data['device'], int(self.data['mid']), seq, *ids]

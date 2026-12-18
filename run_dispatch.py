@@ -116,9 +116,22 @@ class Dispatcher:
             raise RuntimeError('设备身份、持久状态或轮询异常，保持保护输出')
         self._read_notes()
         self._drain_events()
+        self._communication_deadline()
         self._sync_phase()
         self._sync_state()
         gpio.tick_lights()
+
+    def _communication_deadline(self):
+        with self.worker.control:
+            pending = self.worker.pending
+            if (self.phase != 'alert' or not pending or pending.get('closed')
+                    or time.monotonic() - pending['opened'] < 180):
+                return
+            pending['closed'] = True
+            self.worker.end_trip(None, time.monotonic())
+            self.phase = 'running'
+            self.anomaly = None
+            logger.warning('等待裁决达到180秒，仅结束本趟，保留待对账事件 %s', pending['event_id'])
 
     def run(self):
         logger.info("[系统] 系统运行中")
@@ -172,31 +185,51 @@ class Dispatcher:
             if key == self.executed and action != self.journal.data['action']:
                 return
             if key != self.executed:
+                record = self.journal.data['alarms'].get(eid)
+                historical = False
                 with self.worker.control:
                     pending = self.worker.pending
-                    if pending and not pending.get("closed"):
-                        if eid != pending["event_id"]:
-                            return
+                    if pending and not pending.get('closed') and eid == pending['event_id']:
+                        if record and record['alarm_id']:
+                            pending.update(uploaded=True, alarm_id=record['alarm_id'])
                         if pending.get("alarm_id") is None:
                             pending["early_decision"] = event
                             return
                         if alarm != pending["alarm_id"]:
                             return
-                    elif action == "停机" and not eid.startswith("manual-stop-"):
+                    elif record and record['alarm_id'] == alarm and self.phase != 'stop':
+                        historical = True
+                    elif action == '停机' and eid.startswith('manual-stop-') and self.phase != 'stop':
+                        historical = True
+                    elif self.phase != 'stop' or action != '复机' or (alarm, eid) != self.stop_ids:
                         return
-                self.latest = key
+                if historical:
+                    self.journal.finish(key, action)
+                    if action == '停机':
+                        with self.worker.control:
+                            if self.worker.pending:
+                                self.worker.pending['closed'] = True
+                                self.worker.pending = None
+                        gpio.alarm_on(self.alarm_pin)
+                        self.stopped_at = time.monotonic()
+                        self.stop_ids = (alarm, eid)
+                        self.phase = 'stop'
+                        self.worker.switch(None)
+                    self.executed = self.latest = key
+                    self.status_queue.put(key)
+                    return
                 with self.journal.lock:
                     if not self.journal.data['valid']:
                         return
                     if action == '停机':
                         if self.phase == 'stop':
                             return
-                        self.journal.update(stop=list(key), executed=list(key), action=action, ack=True)
+                        self.journal.finish(key, action)
                     if not self._apply(action, requested, (alarm, eid)):
                         return
                     if action != '停机':
-                        self.journal.update(stop=None, executed=list(key), action=action, ack=True)
-                self.executed = key
+                        self.journal.finish(key, action)
+                self.executed = self.latest = key
             self.status_queue.put(key)
             return
         self._apply(event, None, None)
@@ -257,7 +290,7 @@ class Dispatcher:
                     pending["closed"] = True
             elif self.phase == "stop":
                 if (event != '复机' or ids != self.stop_ids or requested <= self.stopped_at
-                        or not self.executed or self.latest[2] <= self.executed[2]):
+                        or not self.executed or not self.journal.online):
                     return
                 gpio.alarm_off(self.alarm_pin)
             else:
@@ -265,7 +298,7 @@ class Dispatcher:
             self.anomaly = None
             if self.phase in ("stop", "idle") or not self.worker.task_name:
                 logger.debug("收到复机命令，重建检测任务")
-                self.worker.switch("inspect", self.false_dir)
+                self.worker.switch('inspect', None if self.phase == 'stop' else self.false_dir)
             elif self.phase == "alert":
                 logger.debug("收到复机命令，恢复被暂停的本趟")
                 self.worker.resume_trip(self.false_dir)
@@ -322,6 +355,8 @@ class Dispatcher:
                             if self.journal.data['executed'] == list(phase):
                                 self.journal.update(ack=False)
                     continue
+                if not self.journal.online or not self.journal.data['valid']:
+                    continue
                 pending = self.worker.pending
                 if phase is not None and phase == self.phase and (
                         phase == "stop" or pending is None):
@@ -331,15 +366,22 @@ class Dispatcher:
 
                 def current():
                     return (self.worker.pending is pending and not pending.get("closed")
-                            and self.phase == "alert")
+                            and self.phase == 'alert' and self.journal.online
+                            and time.monotonic() - pending['opened'] < 180
+                            and self.journal.data['valid'])
 
                 if not current() or time.monotonic() < pending.get("retry_at", 0):
                     continue
                 try:
-                    pending["uploaded"] = uplink.post_alarm(
+                    receipt = {}
+                    if uplink.post_alarm(
                         self.config, pending["files"][1], pending["captured_at"],
-                        event_id=pending["event_id"], current=current, pending=pending,
-                    )
+                        event_id=pending['event_id'], current=current, pending=receipt,
+                    ):
+                        self.journal.receipt(pending['event_id'], receipt['alarm_id'])
+                        with self.worker.control:
+                            if current():
+                                pending.update(uploaded=True, alarm_id=receipt['alarm_id'])
                 finally:
                     pending["retry_at"] = time.monotonic() + 60
             except Exception:

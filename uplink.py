@@ -277,6 +277,10 @@ def fetch_command(config):
             if hasattr(config, 'journal'):
                 config.journal.reject('命令序号无效')
             return None, None
+        if hasattr(config, 'journal') and data.get('command') != 'none' and (
+                not seq or not all(isinstance(data.get(k), str) and data[k].strip()
+                                   for k in ('alarm_id', 'event_id'))):
+            config.journal.reject('命令缺少关联单号')
         if hasattr(config, 'journal') and (type(data.get('output_executed')) is not bool
                 or data.get('command') not in (*COMMAND_EVENT, 'none')
                 or (data.get('command') == 'stop') != (data.get('status') == 'stopped')):
@@ -359,9 +363,19 @@ def poll(config, events):
                 continue
             if reason:
                 journal.reject(reason)
-            journal.bind(mid)
+            if mid != journal.data['mid'] or not journal.data['valid']:
+                journal.reject('重连身份不符')
         requested = time.monotonic()
         data, seq = fetch_command(config)
+        if data is not None:
+            journal.online = journal.data['valid']
+        if data is not None and data.get('event_id') in journal.data['alarms']:
+            journal.receipt(data['event_id'], data.get('alarm_id'))
+        if data is not None and data.get('output_executed') is True and journal.data['executed'] == [
+                data['device_id'], int(data['machine_id']), seq, data.get('alarm_id'), data.get('event_id')]:
+            with journal.lock:
+                if journal.data['executed'] and journal.data['executed'][2] == seq:
+                    journal.update(ack=False)
         if data is None:
             journal.online = False
         elif seq and (data.get('output_executed') is False or

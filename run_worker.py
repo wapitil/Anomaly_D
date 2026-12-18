@@ -56,7 +56,10 @@ class InferWorker(threading.Thread):
         self.commands.put(("end_trip", (target, cutoff)))
 
     def _end_trip(self, target, cutoff):
-        self._archive(target)
+        if target is None:
+            self.pending = None  # 通信等待结束，原图仍归持久日志持有
+        else:
+            self._archive(target)
         self.depart_after = cutoff
         if self.task_kind == "inspect" and self.task is not None:
             self.task.trip_active = False
@@ -226,13 +229,16 @@ class InferWorker(threading.Thread):
             self.next_tick = time.monotonic() + interval
 
         if result is not None:
+            task.report(result)
+            if not result.get('ready'):
+                self.config.journal.failed = True
+                raise RuntimeError('异常留证失败，禁止继续检测')
+            self.config.journal.remember(result)
             with self.control:
                 if self.active_generation != self.generation:
                     return
                 self.pending = result
                 self._set_note("alert", (result["score"], result["threshold"]))
-            # 留证与后续裁决归档串行，网络上传由后台执行。
-            task.report(result)
 
     def _set_note(self, kind, payload):
         self.notes.put((self.active_generation, kind, payload))

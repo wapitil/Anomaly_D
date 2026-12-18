@@ -5,6 +5,7 @@
 
 import json
 import logging
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -57,7 +58,7 @@ def save_pending(result, pending_dir):
     captured_at = datetime.now()
     day_dir = Path(pending_dir) / captured_at.strftime("%Y-%m-%d")
     day_dir.mkdir(parents=True, exist_ok=True)
-    stamp = captured_at.strftime("%Y%m%d_%H%M%S_%f")
+    stamp = captured_at.strftime('%Y%m%d_%H%M%S_%f') + result.get('event_id', '')
     original_path = day_dir / f"{stamp}.jpg"
     comparison_path = day_dir / f"{stamp}_comparison.jpg"
     original_path.write_bytes(result["jpeg"])
@@ -66,8 +67,17 @@ def save_pending(result, pending_dir):
         result["score"],
     )
     if not cv2.imwrite(str(comparison_path), comparison):
-        original_path.unlink(missing_ok=True)
         raise OSError(f"二联图保存失败：{comparison_path}")
+    if result.get('event_id'):
+        for path in (original_path, comparison_path):
+            with path.open('rb') as stream:
+                os.fsync(stream.fileno())
+        for directory in (day_dir, day_dir.parent, day_dir.parent.parent):
+            fd = os.open(directory, os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
     result["files"] = [original_path, comparison_path]
     result["captured_at"] = captured_at.isoformat(timespec="seconds")
     logger.debug("[检测] 原图和二联图已保存：%s", day_dir)
