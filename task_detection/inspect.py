@@ -8,6 +8,8 @@ import logging
 import time
 import uuid
 
+from uplink import Preview
+
 from task_detection.archive import append_test_record, archive_result
 from task_detection.base import Task
 from task_detection.detector import EfficientADDetector
@@ -22,6 +24,8 @@ class InspectTask(Task):
         self.config = config
         self.root = root
         self.detector = None
+        self.preview = None
+        self.departure = None
         self.deadline = 0.0
         self.trip_active = False
         self.paused = False
@@ -43,6 +47,8 @@ class InspectTask(Task):
     def build(self):
         self.detector = EfficientADDetector(self.config, self.root)
         self.detector.open()
+        if not self.test_mode:
+            self.preview = Preview(self.config)
         if self.test_mode:
             logger.info(
                 "[测试] 采集已启动：阈值 %.2f，异常只留图片，不停车、不报警、不上报",
@@ -60,6 +66,9 @@ class InspectTask(Task):
                 return False
             self.detector.start_stream()
             self.trip_active = True
+            if self.preview:
+                self.preview.reset(self.departure if self.departure is not None else time.monotonic())
+                self.departure = None
             self.frame_count = 0
             self.hit_count = 0
             self.saved_count = 0
@@ -69,6 +78,8 @@ class InspectTask(Task):
             logger.info("[检测] 车辆出发，开始检测")
         elif event == "到达" and self.trip_active:
             self.trip_active = False
+            if self.preview:
+                self.preview.reset()
             self.detector.stop_stream()
             logger.info(
                 "[检测] 本趟窗口结束：检测 %d 帧，异常 %d 次，保存 %d 张，最高分 %.3f",
@@ -113,8 +124,12 @@ class InspectTask(Task):
             now = time.monotonic()
             result.update(event_id=uuid.uuid4().hex, opened=now)
             self.paused = True
+            if self.preview:
+                self.preview.reset()
             self.detector.stop_stream()
             return result
+        if self.preview:
+            self.preview.offer(result)
         return None
 
     def report(self, result):
@@ -133,6 +148,9 @@ class InspectTask(Task):
                 logger.debug("复机：恢复本趟检测")
 
     def close(self):
+        if self.preview:
+            self.preview.close()
+            self.preview = None
         if self.detector is not None:
             self.detector.close()
             self.detector = None

@@ -12,6 +12,8 @@
 import hashlib
 import json
 import logging
+import threading
+from collections import deque
 import os
 import re
 import socket
@@ -227,6 +229,63 @@ def post_alarm(config, image, captured_at=None, *, event_id=None, current=None, 
     finally:
         if stream is not None:
             stream.close()
+
+
+class Preview:
+    def __init__(self, config):
+        self.config = config
+        self.latest = deque(maxlen=1)
+        self.signal = threading.Event()
+        self.closed = False
+        self.reset()
+        threading.Thread(target=self._run, daemon=True, name='preview').start()
+
+    def reset(self, start=None):
+        self.start = start
+        self.latest.clear()
+        self.slots = deque((1, 6, 11))
+
+    def offer(self, result):
+        if self.start is None:
+            return
+        tick = result['capture_tick']
+        elapsed = tick - self.start
+        while self.slots and elapsed >= self.slots[0]:
+            slot = self.slots.popleft()
+            if elapsed < slot + 1:
+                self.latest.append((self.start, tick, result['captured_at'], result['detect_roi'], result['jpeg']))
+                self.signal.set()
+
+    def close(self):
+        self.closed = True
+        self.reset()
+        self.signal.set()
+
+    def _run(self):
+        while not self.closed:
+            self.signal.wait()
+            self.signal.clear()
+            try:
+                item = self.latest.pop()
+            except IndexError:
+                continue
+            try:
+                self.send(item)
+            except Exception:
+                logger.warning('[预览] 本帧上传失败，已丢弃', exc_info=True)
+
+    def send(self, item):
+        start, tick, captured, roi, jpeg = item
+        cfg = self.config
+        server = cfg['server']
+        data = dict(device_id=_device_id(), machine_id=server['machine_id'], ip=_ip(cfg),
+                    captured_at=captured, detect_roi=json.dumps(roi))
+        if (self.closed or self.start != start or self.latest or time.monotonic() - tick >= 3
+                or not cfg.journal.online or not cfg.journal.data['valid']):
+            return
+        return requests.post(server['base_url'] + '/api/v1/weaving/preview', data=data,
+                             headers=_headers(), files={'image': ('frame.jpg', jpeg, 'image/jpeg')},
+                             timeout=(0.5, 1), allow_redirects=False)
 
 
 def post_status(config, status):

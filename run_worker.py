@@ -153,6 +153,8 @@ class InferWorker(threading.Thread):
                 if time.monotonic() >= deadline or self.task.trip_active:
                     return
                 self.task.deadline = deadline
+                if self.task_kind == 'inspect':
+                    self.task.departure = started
             elif event == "出发" and self.depart_after:
                 return
             done = self.task.on_event(event)
