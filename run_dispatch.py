@@ -64,6 +64,7 @@ class Dispatcher:
         self.alarm_pin = pins["alarm_pin"]
         data_dir = config.resolve(config["paths"]["data_dir"])
         self.stop_dir = data_dir / "anomaly" / "停机"
+        self.timeout_dir = data_dir / "anomaly" / "人工未操作"
         self.false_dir = data_dir / "anomaly" / "误报"
 
         self.phase = "idle"
@@ -164,7 +165,6 @@ class Dispatcher:
                             return
                         if pending.get("alarm_id") is None:
                             pending["early_decision"] = event
-                            self.latest = key
                             return
                         if alarm != pending["alarm_id"]:
                             return
@@ -184,8 +184,19 @@ class Dispatcher:
 
     def _apply(self, event, requested, ids):
         if event == "超时":
-            logger.warning("[裁决] 暂不支持超时结案，保留当前状态")
-            return
+            if self.phase != "alert" or not ids:
+                return
+            with self.worker.control:
+                pending = self.worker.pending
+                if (not pending or pending.get("closed") or not pending.get("uploaded")
+                        or ids != (pending.get("alarm_id"), pending.get("event_id"))):
+                    return
+                gpio.alarm_off(self.alarm_pin)
+                pending["closed"] = True
+                self.worker.end_trip(self.timeout_dir, time.monotonic())
+            self.anomaly = None
+            self.phase = "running"
+            return True
         if event == "停机":
             self.stopped_at = time.monotonic()
             if self.phase == "stop":

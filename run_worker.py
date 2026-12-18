@@ -37,6 +37,7 @@ class InferWorker(threading.Thread):
         self.pending = None
         self.control = threading.Lock()
         self.next_tick = 0.0
+        self.depart_after = 0.0
         self.duration = float(config["timing"]["detect_duration"])
 
     # ---- 主循环调用的接口 ----
@@ -50,6 +51,16 @@ class InferWorker(threading.Thread):
 
     def send_event(self, event):
         self.commands.put(("event", event))
+
+    def end_trip(self, target, cutoff):
+        self.commands.put(("end_trip", (target, cutoff)))
+
+    def _end_trip(self, target, cutoff):
+        self._archive(target)
+        self.depart_after = cutoff
+        if self.task_kind == "inspect" and self.task is not None:
+            self.task.trip_active = False
+            self.task.paused = False
 
     def resume_trip(self, target):
         self.commands.put(("resume", target))
@@ -77,6 +88,8 @@ class InferWorker(threading.Thread):
                     self._switch(name)
                 elif command == "event":
                     self._forward_event(payload)
+                elif command == "end_trip":
+                    self._end_trip(*payload)
                 elif command == "resume":
                     self._archive(payload)
                     if self.active_generation == self.generation:
@@ -131,10 +144,14 @@ class InferWorker(threading.Thread):
         try:
             if isinstance(event, tuple) and event[0] == "出发":
                 event, started = event
+                if not self.depart_after < started <= time.monotonic():
+                    return
                 deadline = started + self.duration
                 if time.monotonic() >= deadline or self.task.trip_active:
                     return
                 self.task.deadline = deadline
+            elif event == "出发" and self.depart_after:
+                return
             done = self.task.on_event(event)
         except Exception as exc:
             self._fail(exc)
