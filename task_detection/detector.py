@@ -10,6 +10,7 @@
 """
 
 import logging
+from datetime import datetime, timezone
 import queue
 import threading
 import time
@@ -96,28 +97,29 @@ class EfficientADDetector:
 
     # ---- 串行路径（流水线关闭时的原始实现） ----
     def _detect_sync(self):
-        sequence, jpeg = self.stream.next_frame(self.last_sequence, timeout=2)
+        sequence, jpeg, capture = self.stream.next_frame(self.last_sequence, timeout=2, timed=True)
         if jpeg is None or sequence == self.last_sequence:
             raise RuntimeError("相机没有输出新的 JPEG 帧")
         self.last_sequence = sequence
 
         prep_start = time.perf_counter()
-        bgr, nv12 = self._prepare(jpeg)
+        bgr, nv12, size = self._prepare(jpeg)
         prep_ms = (time.perf_counter() - prep_start) * 1000
         features, infer_ms = self.bpu.infer(nv12)
-        return self._conclude(sequence, jpeg, bgr, features, prep_ms, infer_ms)
+        return self._conclude(sequence, jpeg, capture, size, bgr, features, prep_ms, infer_ms)
 
     def _prepare(self, jpeg):
         """JPEG → 640x360 BGR → packed NV12。"""
         bgr = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
         if bgr is None:
             raise ValueError("JPEG 解码失败")
+        size = bgr.shape[1], bgr.shape[0]
         bgr = cv2.resize(
             bgr, (WIDTH, HEIGHT), interpolation=RESIZE_MODES[self.resize_mode]
         )
-        return bgr, bgr_to_nv12(bgr, self.nv12_mode)
+        return bgr, bgr_to_nv12(bgr, self.nv12_mode), size
 
-    def _conclude(self, sequence, jpeg, bgr, features, prep_ms, infer_ms):
+    def _conclude(self, sequence, jpeg, capture, size, bgr, features, prep_ms, infer_ms):
         """三特征 → 异常图 / 分数 / 峰值 / 画框，返回完整结论字典。"""
         anomaly_map = apply_mask(make_map(*features, self.constants), self.mask)
         raw_cut = raw_threshold(self.constants, self.threshold)
@@ -134,6 +136,7 @@ class EfficientADDetector:
                 "[检测] 峰值判为亮斑忽略: peak=%s 灰度差=%.1f delta=%.1f",
                 peak, diff, self.bright_delta,
             )
+        box = anomaly_box(anomaly_map, raw_cut)
         return {
             "sequence": sequence,
             "score": score,
@@ -145,7 +148,10 @@ class EfficientADDetector:
             "peak": peak,
             "bright_rejected": rejected,
             "bright_diff": round(diff, 1),
-            "box": anomaly_box(anomaly_map, raw_cut),
+            "box": box,
+            "capture_tick": capture[0],
+            "captured_at": datetime.fromtimestamp(capture[1], timezone.utc).isoformat(),
+            **archive.geometry(size, (WIDTH, HEIGHT), self.mask, box),
             "raw_cut": raw_cut,
             "prep_ms": prep_ms,
             "infer_ms": infer_ms,
@@ -243,9 +249,10 @@ class _Pipeline:
             while self.running:
                 if self.frame_source is not None:
                     sequence, jpeg = next(self.frame_source)
+                    capture = (time.monotonic(), time.time())
                 else:
-                    sequence, jpeg = detector.stream.next_frame(
-                        detector.last_sequence, timeout=0.5
+                    sequence, jpeg, capture = detector.stream.next_frame(
+                        detector.last_sequence, timeout=0.5, timed=True
                     )
                     if jpeg is None or sequence == detector.last_sequence:
                         if not detector.stream.running:
@@ -253,9 +260,9 @@ class _Pipeline:
                         continue
                     detector.last_sequence = sequence
                 start = time.perf_counter()
-                bgr, nv12 = detector._prepare(jpeg)
+                bgr, nv12, size = detector._prepare(jpeg)
                 prep_ms = (time.perf_counter() - start) * 1000
-                self._put_newest(self.prep_q, (sequence, jpeg, bgr, nv12, prep_ms))
+                self._put_newest(self.prep_q, (sequence, jpeg, capture, size, bgr, nv12, prep_ms))
         except Exception as exc:
             logger.exception("[检测] 流水线 prep 线程异常")
             self._fail(exc)
@@ -265,12 +272,12 @@ class _Pipeline:
         try:
             while self.running:
                 try:
-                    sequence, jpeg, bgr, nv12, prep_ms = self.prep_q.get(timeout=0.2)
+                    sequence, jpeg, capture, size, bgr, nv12, prep_ms = self.prep_q.get(timeout=0.2)
                 except queue.Empty:
                     continue
                 features, infer_ms = detector.bpu.infer(nv12)
                 self._put_paced(
-                    self.post_in, (sequence, jpeg, bgr, features, prep_ms, infer_ms)
+                    self.post_in, (sequence, jpeg, capture, size, bgr, features, prep_ms, infer_ms)
                 )
         except Exception as exc:
             logger.exception("[检测] 流水线 bpu 线程异常")
@@ -284,9 +291,9 @@ class _Pipeline:
                     item = self.post_in.get(timeout=0.2)
                 except queue.Empty:
                     continue
-                sequence, jpeg, bgr, features, prep_ms, infer_ms = item
+                sequence, jpeg, capture, size, bgr, features, prep_ms, infer_ms = item
                 result = detector._conclude(
-                    sequence, jpeg, bgr, features, prep_ms, infer_ms
+                    sequence, jpeg, capture, size, bgr, features, prep_ms, infer_ms
                 )
                 self._put_paced(self.result_q, result)
         except Exception as exc:

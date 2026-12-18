@@ -375,8 +375,8 @@ class Dispatcher:
                 try:
                     receipt = {}
                     if uplink.post_alarm(
-                        self.config, pending["files"][1], pending["captured_at"],
-                        event_id=pending['event_id'], current=current, pending=receipt,
+                        self.config, pending["files"][-1], pending["captured_at"],
+                        event_id=pending['event_id'], current=current, pending=receipt, metadata=pending,
                     ):
                         self.journal.receipt(pending['event_id'], receipt['alarm_id'])
                         with self.worker.control:

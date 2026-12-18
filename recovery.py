@@ -77,6 +77,8 @@ class Journal:
             eid = result['event_id']
             files = [str(Path(path).resolve()) for path in result['files']]
             record = dict(files=files, captured_at=result['captured_at'], alarm_id=None)
+            if 'detect_roi' in result:
+                record.update(detect_roi=result['detect_roi'], defect_boxes=result['defect_boxes'])
             self.update(alarms={**self.data['alarms'], eid: record})
 
     def receipt(self, eid, alarm):

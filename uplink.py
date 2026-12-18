@@ -10,6 +10,7 @@
 """
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -177,7 +178,7 @@ def _check_auth(config, response):
             config.journal.reject('业务鉴权被拒绝')
 
 
-def post_alarm(config, image, captured_at=None, *, event_id=None, current=None, pending=None):
+def post_alarm(config, image, captured_at=None, *, event_id=None, current=None, pending=None, metadata=None):
     """同一异常的重试沿用首次事件号。"""
     server = config["server"]
     data = {
@@ -190,6 +191,9 @@ def post_alarm(config, image, captured_at=None, *, event_id=None, current=None, 
         data["mac"] = _mac()
         data["ip"] = _ip(config)
         data["machine_id"] = server["machine_id"]
+        if metadata and "detect_roi" in metadata:
+            for field in ("detect_roi", "defect_boxes"):
+                data[field] = json.dumps(metadata[field])
         stream = open(image, "rb")
         if current is not None and not current():
             return False

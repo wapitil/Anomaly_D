@@ -327,6 +327,7 @@ class RawMjpegStream:
         for frame in iter_mjpeg_frames(self.process):
             with self.condition:
                 self.latest = frame
+                self.capture = (time.monotonic(), time.time())
                 self.sequence += 1
                 self.received += 1
                 self.frame_times.append(time.monotonic())
@@ -340,11 +341,13 @@ class RawMjpegStream:
             self.condition.notify_all()
 
     # --- 消费 ---
-    def next_frame(self, last_sequence=0, timeout=2):
+    def next_frame(self, last_sequence=0, timeout=2, *, timed=False):
         with self.condition:
             self.condition.wait_for(
                 lambda: self.sequence > last_sequence or not self.running, timeout
             )
+            if timed:
+                return self.sequence, self.latest, getattr(self, 'capture', None)
             return self.sequence, self.latest
 
     def status(self):
