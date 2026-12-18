@@ -134,6 +134,12 @@ class Dispatcher:
                 self._handle_event(event)
             else:
                 batch.append(event)
+        with self.worker.control:
+            pending = self.worker.pending
+            if pending and pending.get("alarm_id") and not pending.get("closed"):
+                early = pending.pop("early_decision", None)
+                if early is not None:
+                    batch.insert(0, early)
         for event in batch:
             self._handle_event(event)
 
@@ -178,17 +184,24 @@ class Dispatcher:
         if event in ("复机", "误报"):
             self._read_notes()
             if (ids is None or type(requested) not in (int, float)
-                    or not self.stopped_at < requested <= time.monotonic()):
+                    or not 0 < requested <= time.monotonic()):
                 return
             if self.phase == "alert":
                 with self.worker.control:
                     pending = self.worker.pending
-                    if (not pending or pending.get("closed") or requested <= pending["opened"]
-                            or ids != (pending.get("alarm_id"), pending.get("event_id"))):
+                    # 轮询可能在报警前发出，使用本单随机事件号和回执判定归属。
+                    if (not pending or pending.get("closed")
+                            or ids[1] != pending.get("event_id")):
+                        return
+                    if pending.get("alarm_id") is None:
+                        # 轮询已去重，回执到达后仅在这张报警上重放。
+                        pending["early_decision"] = (event, requested, *ids)
+                        return
+                    if ids[0] != pending["alarm_id"]:
                         return
                     pending["closed"] = True
             elif self.phase == "stop":
-                if event != "复机" or ids != self.stop_ids:
+                if event != "复机" or ids != self.stop_ids or requested <= self.stopped_at:
                     return
             else:
                 return
