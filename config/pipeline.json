@@ -18,6 +18,7 @@
     "rgb_blue_pin": 19
   },
   "model": {
+    "backend": "cpp",
     "bin": "models/current/model.bin",
     "constants": "models/current/postprocess.npz"
   },

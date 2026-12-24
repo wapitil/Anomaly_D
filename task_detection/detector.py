@@ -17,7 +17,7 @@ import time
 import cv2
 import numpy as np
 
-from device.device_bpu import RESIZE_MODES, EfficientADBpu, bgr_to_nv12
+from device.device_bpu import RESIZE_MODES, bgr_to_nv12, create_bpu
 from device.device_camera import open_camera
 from task_detection import archive
 from task_detection.postprocess import (
@@ -28,6 +28,7 @@ from task_detection.postprocess import (
     is_bright_spot,
     load_constants,
     make_map,
+    make_map_from_distances,
     raw_threshold,
     to_score,
 )
@@ -53,6 +54,7 @@ class EfficientADDetector:
         self.bright_radius = int(bright_cfg.get("radius", 5))
         self.pipeline_enabled = bool(detect_cfg.get("pipeline", False))
         self.bpu_cores = model_cfg.get("bpu_cores")
+        self.backend = model_cfg.get("backend", "python")
         if self.resize_mode not in RESIZE_MODES:
             raise ValueError(f"unknown resize mode: {self.resize_mode}")
         self.bpu = None
@@ -62,7 +64,9 @@ class EfficientADDetector:
         self._pipeline = None
 
     def open(self):
-        self.bpu = EfficientADBpu(self.model_path, bpu_cores=self.bpu_cores)
+        self.bpu = create_bpu(
+            self.model_path, backend=self.backend, bpu_cores=self.bpu_cores
+        )
         self.bpu.open()
         self.constants = load_constants(self.constants_path)
         self.stream = open_camera(self.config)
@@ -118,8 +122,12 @@ class EfficientADDetector:
         return bgr, bgr_to_nv12(bgr, self.nv12_mode)
 
     def _conclude(self, sequence, jpeg, bgr, features, prep_ms, infer_ms):
-        """三特征 → 异常图 / 分数 / 峰值 / 画框，返回完整结论字典。"""
-        anomaly_map = apply_mask(make_map(*features, self.constants), self.mask)
+        """推理输出 → 异常图 / 分数 / 峰值 / 画框，返回完整结论字典。"""
+        if self.backend == "cpp":
+            anomaly_map = make_map_from_distances(*features, self.constants)
+        else:
+            anomaly_map = make_map(*features, self.constants)
+        anomaly_map = apply_mask(anomaly_map, self.mask)
         raw_cut = raw_threshold(self.constants, self.threshold)
         raw_max = float(anomaly_map.max())
         score = to_score(raw_max, self.constants)

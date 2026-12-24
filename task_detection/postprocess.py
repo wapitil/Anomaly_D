@@ -26,6 +26,11 @@ def make_map(teacher, student, ae, constants):
     channels = teacher.shape[1]
     st = np.mean((teacher - student[:, :channels]) ** 2, axis=1)[0]
     stae = np.mean((ae - student[:, channels:]) ** 2, axis=1)[0]
+    return make_map_from_distances(st, stae, constants)
+
+
+def make_map_from_distances(st, stae, constants):
+    """两路低分辨率距离图经填充、插值和分位数归一生成异常图。"""
     st = cv2.resize(np.pad(st, PAD), (WIDTH, HEIGHT), interpolation=cv2.INTER_LINEAR)
     stae = cv2.resize(np.pad(stae, PAD), (WIDTH, HEIGHT), interpolation=cv2.INTER_LINEAR)
     st = 0.1 * (st - constants["qa_st"]) / (constants["qb_st"] - constants["qa_st"])

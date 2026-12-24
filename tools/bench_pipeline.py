@@ -22,7 +22,7 @@ if str(ROOT) not in sys.path:
 import numpy as np  # noqa: E402
 
 from config import load_config  # noqa: E402
-from device.device_bpu import EfficientADBpu  # noqa: E402
+from device.device_bpu import create_bpu  # noqa: E402
 from task_detection.detector import EfficientADDetector, _Pipeline  # noqa: E402
 from task_detection.postprocess import load_constants  # noqa: E402
 
@@ -53,7 +53,9 @@ def main():
 
     config = load_config(args.config)
     detector = EfficientADDetector(config, ROOT)
-    detector.bpu = EfficientADBpu(detector.model_path, bpu_cores=detector.bpu_cores)
+    detector.bpu = create_bpu(
+        detector.model_path, backend=detector.backend, bpu_cores=detector.bpu_cores
+    )
     detector.bpu.open()
     detector.constants = load_constants(detector.constants_path)
     print(

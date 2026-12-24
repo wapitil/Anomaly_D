@@ -80,6 +80,60 @@ def read_feature(array, name, channels):
     raise ValueError(f"{name}: 输出形状异常 {array.shape}，无法判别 NCHW/NHWC")
 
 
+def create_bpu(model_path, backend="python", bpu_cores=None):
+    if backend == "python":
+        return EfficientADBpu(model_path, bpu_cores=bpu_cores)
+    if backend == "cpp":
+        if bpu_cores:
+            raise ValueError("cpp 后端不支持 model.bpu_cores，请移除该配置")
+        return EfficientADCpp(model_path)
+    raise ValueError(f"未知 model.backend {backend!r}，仅支持 python 或 cpp")
+
+
+class EfficientADCpp:
+    """C++ Session 输出两路低分辨率距离图。"""
+
+    def __init__(self, model_path):
+        self.model_path = model_path
+        self.model = None
+
+    def open(self):
+        import importlib.machinery
+        import importlib.util
+        from pathlib import Path
+
+        extension_dir = Path(__file__).resolve().parents[1] / "native" / "edgevision"
+        try:
+            spec = importlib.machinery.PathFinder.find_spec("edgevision", [str(extension_dir)])
+            if spec is None or not isinstance(spec.loader, importlib.machinery.ExtensionFileLoader):
+                raise ImportError(f"未找到当前 Python 可用的 edgevision 扩展，目录 {extension_dir}")
+            edgevision = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(edgevision)
+        except (ImportError, OSError) as exc:
+            raise RuntimeError(
+                f"已选择 cpp 后端，但 edgevision 扩展不可用，请将匹配当前 Python 的扩展部署到 {extension_dir}"
+            ) from exc
+        try:
+            model = edgevision.Session(str(self.model_path))
+            if (model.width, model.height) != (WIDTH, HEIGHT):
+                raise ValueError(f"模型输入必须为 {WIDTH}x{HEIGHT}")
+        except Exception as exc:
+            raise RuntimeError(f"cpp 后端初始化失败，模型 {self.model_path}，原因 {exc}") from exc
+        self.model = model
+
+    def infer(self, nv12):
+        start = time.perf_counter()
+        distances, _timing = self.model.efficientad(nv12, True)
+        if (
+            distances.shape != (2, FEATURE_HEIGHT, FEATURE_WIDTH)
+            or distances.dtype != np.float32
+            or not distances.flags.c_contiguous
+        ):
+            raise ValueError("edgevision 距离图必须为连续 float32 (2, 82, 152)")
+        # infer_ms 包含输入复制、BPU、缓存同步与距离计算，沿用端到端计时口径。
+        return distances, (time.perf_counter() - start) * 1000
+
+
 class EfficientADBpu:
     """单个 EfficientAD 三特征 BIN 的推理会话。"""
 
