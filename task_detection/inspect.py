@@ -11,6 +11,7 @@ import uuid
 from task_detection.archive import append_test_record, archive_result
 from task_detection.base import Task
 from task_detection.detector import EfficientADDetector
+from task_detection.vote_window import VoteWindow
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,9 @@ class InspectTask(Task):
         self.test_mode = bool(test_cfg.get("enabled", False))
         self.threshold = float(config.get("detect", {}).get("threshold", 0.5))
         self.sample_interval = float(test_cfg.get("sample_interval", 1.0))
+        self.window = None
+        if self.test_mode and test_cfg.get("vote_window") is True:
+            self.window = VoteWindow(data_dir / "vote_windows", self.sample_interval)
         self.report_interval = float(test_cfg.get("report_interval", 60.0))
         self.last_sample_at = 0.0
         self.last_report_at = 0.0
@@ -58,6 +62,8 @@ class InspectTask(Task):
             if self.paused:
                 logger.warning("[检测] 本趟已暂停，忽略出发，等待复机")
                 return False
+            if self.window is not None:
+                self.window.start_trip()
             self.detector.start_stream()
             self.trip_active = True
             self.frame_count = 0
@@ -69,6 +75,8 @@ class InspectTask(Task):
             logger.info("[检测] 车辆出发，开始检测")
         elif event == "到达" and self.trip_active:
             self.trip_active = False
+            if self.window is not None:
+                self.saved_count += self.window.finish_trip()
             self.detector.stop_stream()
             logger.info(
                 "[检测] 本趟窗口结束：检测 %d 帧，异常 %d 次，保存 %d 张，最高分 %.3f",
@@ -91,7 +99,9 @@ class InspectTask(Task):
 
         if self.test_mode:
             now = time.monotonic()
-            if is_anomaly and now - self.last_sample_at >= self.sample_interval:
+            if self.window is not None:
+                self.saved_count += self.window.observe(result, is_anomaly, now)
+            elif is_anomaly and now - self.last_sample_at >= self.sample_interval:
                 self.detector.save_pending(result, self.pending_dir)
                 archive_result(result, self.false_dir)
                 append_test_record(result, self.false_dir)
@@ -133,6 +143,8 @@ class InspectTask(Task):
                 logger.debug("复机：恢复本趟检测")
 
     def close(self):
+        if self.window is not None:
+            self.window.finish_trip()
         if self.detector is not None:
             self.detector.close()
             self.detector = None

@@ -147,6 +147,7 @@ class EfficientADDetector:
             "bright_diff": round(diff, 1),
             "box": anomaly_box(anomaly_map, raw_cut),
             "raw_cut": raw_cut,
+            "detected_at_ns": time.time_ns(),
             "prep_ms": prep_ms,
             "infer_ms": infer_ms,
             "files": [],
