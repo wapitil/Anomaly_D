@@ -22,7 +22,7 @@ from task_detection.postprocess import (
     apply_mask,
     is_bright_spot,
     load_constants,
-    make_map,
+    make_map_from_distances,
     to_score,
 )
 
@@ -30,6 +30,13 @@ WIDTH, HEIGHT = 640, 360
 DEFAULT_MODEL_DIR = ROOT / "data/model/latest"
 DEFAULT_OUT = ROOT / "pc/results/eval"
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
+
+
+def make_map(teacher, student, ae, constants):
+    channels = teacher.shape[1]
+    st = np.mean((teacher - student[:, :channels]) ** 2, axis=1)[0]
+    stae = np.mean((ae - student[:, channels:]) ** 2, axis=1)[0]
+    return make_map_from_distances(st, stae, constants)
 
 
 def resolve_artifacts(directory):

@@ -1,4 +1,4 @@
-"""纯逻辑：EfficientAD 三特征 → 异常图、分数、阈值、连通域画框。
+"""纯逻辑：EfficientAD 距离图 → 异常图、分数、阈值、连通域画框。
 
 不 import 任何硬件模块，只依赖 numpy/cv2，可在 PC 上单测。
 后处理算法沿用 evaluate_bin.py 在板端验证过的实现，仅做模块拆分。
@@ -15,18 +15,6 @@ WIDTH, HEIGHT = 640, 360  # 模型输入尺寸，异常图目标尺寸
 def load_constants(path):
     with np.load(str(path)) as data:
         return {name: float(data[name]) for name in data.files}
-
-
-def make_map(teacher, student, ae, constants):
-    """三特征 → 640x360 原始异常图。
-
-    学生前半通道对教师、后半通道对自编码器，分别做逐像素均方距离、
-    pad 后插值回全尺寸、按训练分位数归一，再取两路平均。
-    """
-    channels = teacher.shape[1]
-    st = np.mean((teacher - student[:, :channels]) ** 2, axis=1)[0]
-    stae = np.mean((ae - student[:, channels:]) ** 2, axis=1)[0]
-    return make_map_from_distances(st, stae, constants)
 
 
 def make_map_from_distances(st, stae, constants):

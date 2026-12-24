@@ -1,6 +1,6 @@
 """批量评估 EfficientAD 三输出 BIN，后处理与生产检测同口径。
 
-推理用 hbm_runtime（RDK X5 内置）；后处理复用 task_detection.postprocess，
+推理用 EdgeVision；后处理复用 task_detection.postprocess，
 阈值、mask、亮斑判据、模型/常数路径默认取自 config/pipeline.json。
 在项目根目录运行：
     python3 tools/evaluate_bin.py data/eval_images
@@ -20,130 +20,28 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from config import load_config
+from device.device_bpu import HEIGHT, WIDTH, RESIZE_MODES, EfficientADCpp, bgr_to_nv12
 from task_detection.postprocess import (
     apply_mask,
     is_bright_spot,
     load_constants,
-    make_map,
+    make_map_from_distances,
     raw_threshold,
     to_score,
 )
 
-WIDTH, HEIGHT = 640, 360
 OUTPUT_DIR = Path("tools/output")
-MODEL_PATH = Path("models/efficientad_s_features_bayese_640x360_nv12.bin")
 IMAGE_DIR = Path("data")
-CONSTANTS_PATH = Path("models/postprocess.npz")
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
-FEATURE_HEIGHT, FEATURE_WIDTH = 82, 152
-FEATURE_CHANNELS = (384, 768, 384)
-FEATURE_NAMES = ("teacher", "student", "autoencoder")
-PAD = 4
-RESIZE_MODES = {"linear": cv2.INTER_LINEAR, "area": cv2.INTER_AREA}
 HEADER_HEIGHT = 44
 HEAT_ALPHA = 0.55
 
 
-def image_to_nv12(bgr, mode):
-    if mode == "i420":
-        i420 = cv2.cvtColor(bgr, cv2.COLOR_BGR2YUV_I420).reshape(-1)
-        y_size = WIDTH * HEIGHT
-        uv_size = y_size // 4
-        u = i420[y_size : y_size + uv_size]
-        v = i420[y_size + uv_size :]
-        uv = np.empty(uv_size * 2, dtype=np.uint8)
-        uv[0::2] = u
-        uv[1::2] = v
-        return np.concatenate((i420[:y_size], uv))
-
-    # Retain the original conversion to compare against the I420 route.
-    yuv = cv2.cvtColor(bgr, cv2.COLOR_BGR2YUV)
-    y = yuv[:, :, 0].reshape(-1)
-    u = yuv[:, :, 1].reshape(HEIGHT // 2, 2, WIDTH // 2, 2).mean(axis=(1, 3))
-    v = yuv[:, :, 2].reshape(HEIGHT // 2, 2, WIDTH // 2, 2).mean(axis=(1, 3))
-    uv = np.empty((HEIGHT // 2, WIDTH), dtype=np.uint8)
-    uv[:, 0::2] = u.astype(np.uint8)
-    uv[:, 1::2] = v.astype(np.uint8)
-    return np.concatenate((y, uv.reshape(-1)))
-
-
-def feature_to_nchw(array, name, channels):
-    """Normalize an hbm_runtime output to (1, C, 82, 152); NHWC and aligned padding OK."""
-    if array.ndim != 4:
-        raise ValueError(f"{name}: expected a 4D output, got {array.shape}")
-    if array.dtype not in (np.float16, np.float32, np.float64):
-        raise ValueError(
-            f"{name}: expected float output, got {array.dtype}; "
-            "integer output would need dequantization, check the runtime format"
-        )
-    if (
-        array.shape[1] == channels
-        and array.shape[2] >= FEATURE_HEIGHT
-        and array.shape[3] >= FEATURE_WIDTH
-    ):
-        return np.ascontiguousarray(
-            array.astype(np.float32)[:, :channels, :FEATURE_HEIGHT, :FEATURE_WIDTH]
-        )
-    if (
-        array.shape[3] == channels
-        and array.shape[1] >= FEATURE_HEIGHT
-        and array.shape[2] >= FEATURE_WIDTH
-    ):
-        return np.ascontiguousarray(
-            array.astype(np.float32)[:, :FEATURE_HEIGHT, :FEATURE_WIDTH, :channels].transpose(0, 3, 1, 2)
-        )
-    raise ValueError(f"{name}: unexpected output shape {array.shape}")
-
-
-def read_feature(output, name, channels):
-    """Legacy hobot_dnn output reader (kept for reference; the diagnostic dump scripts were removed)."""
-    data = np.asarray(output.buffer)
-    layout = str(output.properties.layout).upper()
-    if data.dtype != np.float32:
-        raise ValueError(f"{name}: expected float32 output, got {data.dtype}")
-    if data.ndim != 4:
-        raise ValueError(f"{name}: buffer shape={data.shape}, need a 4D buffer")
-
-    if layout in ("0", "NHWC", "HB_DNN_LAYOUT_NHWC"):
-        data = data[:, :FEATURE_HEIGHT, :FEATURE_WIDTH, :channels].transpose(0, 3, 1, 2)
-    elif layout in ("2", "NCHW", "HB_DNN_LAYOUT_NCHW"):
-        data = data[:, :channels, :FEATURE_HEIGHT, :FEATURE_WIDTH]
-    else:
-        raise ValueError(f"{name}: unknown layout {layout}")
-    return np.ascontiguousarray(data)
-
-
-def load_model(model_path, bpu_cores=None):
-    """Load the BIN with hbm_runtime; returns (runtime, model_name, input_name, output_names)."""
-    import hbm_runtime
-
-    runtime = hbm_runtime.HB_HBMRuntime(str(model_path))
-    model_name = runtime.model_names[0]
-    input_name = runtime.input_names[model_name][0]
-    output_names = list(runtime.output_names[model_name])
-    if bpu_cores:
-        try:
-            runtime.set_scheduling_params(bpu_cores={model_name: bpu_cores})
-            print(f"BPU cores: {bpu_cores}")
-        except Exception as exc:
-            print(f"BPU cores {bpu_cores} not applied ({exc}); runtime default")
-    print(f"model loaded: {model_path} (hbm_runtime, outputs={output_names})")
-    return runtime, model_name, input_name, output_names
-
-
-def forward(meta, nv12, constants):
-    runtime, model_name, input_name, output_names = meta
+def forward(bpu, nv12, constants):
     start = time.perf_counter()
-    outputs = runtime.run({model_name: {input_name: nv12}})
-    inference_time = time.perf_counter() - start
-
-    result = outputs[model_name]
-    features = []
-    for index, (name, channels) in enumerate(zip(FEATURE_NAMES, FEATURE_CHANNELS)):
-        key = name if name in result else output_names[index]
-        features.append(feature_to_nchw(np.asarray(result[key]), name, channels))
-    anomaly_map = make_map(*features, constants)
-    return anomaly_map, inference_time, time.perf_counter() - start
+    distances, infer_ms = bpu.infer(nv12)
+    anomaly_map = make_map_from_distances(*distances, constants)
+    return anomaly_map, infer_ms / 1000, time.perf_counter() - start
 
 
 def save_overlay(bgr, anomaly_map, score, threshold, raw_threshold, out_path):
@@ -173,7 +71,7 @@ def save_overlay(bgr, anomaly_map, score, threshold, raw_threshold, out_path):
     cv2.imwrite(str(out_path), canvas)
 
 
-def evaluate(meta, images, image_dir, constants, resize_mode, nv12_mode, threshold,
+def evaluate(bpu, images, image_dir, constants, resize_mode, nv12_mode, threshold,
              mask, bright_delta, bright_radius, output_dir):
     vis_dir = output_dir / "vis"
     vis_dir.mkdir(parents=True, exist_ok=True)
@@ -186,9 +84,9 @@ def evaluate(meta, images, image_dir, constants, resize_mode, nv12_mode, thresho
         if bgr is None:
             raise ValueError(f"Cannot read {path}")
         bgr = cv2.resize(bgr, (WIDTH, HEIGHT), interpolation=RESIZE_MODES[resize_mode])
-        nv12 = image_to_nv12(bgr, nv12_mode)
+        nv12 = bgr_to_nv12(bgr, nv12_mode)
         prep_time = time.perf_counter() - prep_start
-        anomaly_map, inference_time, elapsed = forward(meta, nv12, constants)
+        anomaly_map, inference_time, elapsed = forward(bpu, nv12, constants)
         anomaly_map = apply_mask(anomaly_map, mask)
         raw_max = float(anomaly_map.max())
         score = to_score(raw_max, constants)
@@ -247,8 +145,6 @@ def main():
     parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR)
     parser.add_argument("--score-threshold", type=float, default=None,
                         help="override detect.threshold from config")
-    parser.add_argument("--bpu-cores", default="0,1",
-                        help="BPU cores for scheduling, comma separated; single core: 0")
     parser.add_argument("--compare", action="store_true",
                         help="Run linear/original and area/i420 on the same images")
     args = parser.parse_args()
@@ -273,8 +169,8 @@ def main():
     if not images:
         raise SystemExit(f"no images found in {args.image_dir}")
 
-    cores = [int(part) for part in args.bpu_cores.split(",") if part.strip()]
-    meta = load_model(model_path, bpu_cores=cores or None)
+    bpu = EfficientADCpp(model_path)
+    bpu.open()
     constants = load_constants(constants_path)
 
     if args.compare:
@@ -284,7 +180,7 @@ def main():
             ("area_i420", "area", "i420"),
         ):
             print(f"\n{name}:")
-            results[name] = evaluate(meta, images, args.image_dir, constants, cmp_resize,
+            results[name] = evaluate(bpu, images, args.image_dir, constants, cmp_resize,
                                      cmp_nv12, threshold, mask, bright_delta, bright_radius,
                                      args.output_dir / name)
         print("\nPer-image comparison (candidate - original):")
@@ -296,7 +192,7 @@ def main():
                 f"total {original['total_ms']:.1f} -> {candidate['total_ms']:.1f} ms"
             )
     else:
-        evaluate(meta, images, args.image_dir, constants, resize_mode, nv12_mode,
+        evaluate(bpu, images, args.image_dir, constants, resize_mode, nv12_mode,
                  threshold, mask, bright_delta, bright_radius, args.output_dir)
 
 

@@ -1,6 +1,6 @@
 """EfficientAD 检测器：组合 BPU 驱动、相机和 CPU 后处理。
 
-一帧一结论：相机帧 → 640x360 NV12 → BIN 三特征 → 异常图/分数。
+一帧一结论：相机帧 → 640x360 NV12 → EdgeVision 距离图 → 异常图/分数。
 推理与后处理实现在 device.device_bpu 和 task_detection，
 本类只做装配、时序和留证调用；相机只由该类持有。
 
@@ -17,7 +17,7 @@ import time
 import cv2
 import numpy as np
 
-from device.device_bpu import RESIZE_MODES, bgr_to_nv12, create_bpu
+from device.device_bpu import RESIZE_MODES, bgr_to_nv12, EfficientADCpp
 from device.device_camera import open_camera
 from task_detection import archive
 from task_detection.postprocess import (
@@ -27,7 +27,6 @@ from task_detection.postprocess import (
     apply_mask,
     is_bright_spot,
     load_constants,
-    make_map,
     make_map_from_distances,
     raw_threshold,
     to_score,
@@ -53,8 +52,6 @@ class EfficientADDetector:
         self.bright_delta = float(bright_cfg.get("delta", 0))
         self.bright_radius = int(bright_cfg.get("radius", 5))
         self.pipeline_enabled = bool(detect_cfg.get("pipeline", False))
-        self.bpu_cores = model_cfg.get("bpu_cores")
-        self.backend = model_cfg.get("backend", "python")
         if self.resize_mode not in RESIZE_MODES:
             raise ValueError(f"unknown resize mode: {self.resize_mode}")
         self.bpu = None
@@ -64,9 +61,7 @@ class EfficientADDetector:
         self._pipeline = None
 
     def open(self):
-        self.bpu = create_bpu(
-            self.model_path, backend=self.backend, bpu_cores=self.bpu_cores
-        )
+        self.bpu = EfficientADCpp(self.model_path)
         self.bpu.open()
         self.constants = load_constants(self.constants_path)
         self.stream = open_camera(self.config)
@@ -108,8 +103,8 @@ class EfficientADDetector:
         prep_start = time.perf_counter()
         bgr, nv12 = self._prepare(jpeg)
         prep_ms = (time.perf_counter() - prep_start) * 1000
-        features, infer_ms = self.bpu.infer(nv12)
-        return self._conclude(sequence, jpeg, bgr, features, prep_ms, infer_ms)
+        distances, infer_ms = self.bpu.infer(nv12)
+        return self._conclude(sequence, jpeg, bgr, distances, prep_ms, infer_ms)
 
     def _prepare(self, jpeg):
         """JPEG → 640x360 BGR → packed NV12。"""
@@ -121,12 +116,9 @@ class EfficientADDetector:
         )
         return bgr, bgr_to_nv12(bgr, self.nv12_mode)
 
-    def _conclude(self, sequence, jpeg, bgr, features, prep_ms, infer_ms):
+    def _conclude(self, sequence, jpeg, bgr, distances, prep_ms, infer_ms):
         """推理输出 → 异常图 / 分数 / 峰值 / 画框，返回完整结论字典。"""
-        if self.backend == "cpp":
-            anomaly_map = make_map_from_distances(*features, self.constants)
-        else:
-            anomaly_map = make_map(*features, self.constants)
+        anomaly_map = make_map_from_distances(*distances, self.constants)
         anomaly_map = apply_mask(anomaly_map, self.mask)
         raw_cut = raw_threshold(self.constants, self.threshold)
         raw_max = float(anomaly_map.max())
@@ -276,9 +268,9 @@ class _Pipeline:
                     sequence, jpeg, bgr, nv12, prep_ms = self.prep_q.get(timeout=0.2)
                 except queue.Empty:
                     continue
-                features, infer_ms = detector.bpu.infer(nv12)
+                distances, infer_ms = detector.bpu.infer(nv12)
                 self._put_paced(
-                    self.post_in, (sequence, jpeg, bgr, features, prep_ms, infer_ms)
+                    self.post_in, (sequence, jpeg, bgr, distances, prep_ms, infer_ms)
                 )
         except Exception as exc:
             logger.exception("[检测] 流水线 bpu 线程异常")
@@ -292,9 +284,9 @@ class _Pipeline:
                     item = self.post_in.get(timeout=0.2)
                 except queue.Empty:
                     continue
-                sequence, jpeg, bgr, features, prep_ms, infer_ms = item
+                sequence, jpeg, bgr, distances, prep_ms, infer_ms = item
                 result = detector._conclude(
-                    sequence, jpeg, bgr, features, prep_ms, infer_ms
+                    sequence, jpeg, bgr, distances, prep_ms, infer_ms
                 )
                 self._put_paced(self.result_q, result)
         except Exception as exc:
